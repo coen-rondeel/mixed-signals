@@ -39,6 +39,22 @@ Spheres and whitened spaces
     approximate near the poles. Decorrelated whitened axes are real lines
     without bounds, so bounded estimates run in the original space or in the
     z-scored one, where bounds stay bounds.
+Images
+    The sum over windings and mirror images runs over the images that a
+    valid query point can bring near a datum. :meth:`KernelDensity.fit` keeps,
+    for concrete samples, an image only when on every axis the image of the
+    domain (one period about the circular mean of a circle, the bounds of an
+    interval, the real line) lies within
+    :data:`~mixed_signals.estimators.base.IMAGE_REACH` kernel standard
+    deviations of the data of positive weight; the identity is always kept.
+    Along one axis the Mahalanobis distance of a kernel term is at least the
+    offset over the standard deviation of that axis, so a dropped term lies
+    below e^(−72) of the kernel maximum. Every log density then equals the
+    full sum to float64 rounding wherever the density exceeds about 1e-14 of
+    the kernel maximum. Further out, where the dropped terms are not small
+    against the kept ones, a log density lies below the full sum. Inside
+    ``jax.jit`` the widths are unknown, nothing is dropped, and the counts
+    follow the widest kernel the samples admit.
 Validity
     A singular covariance gives NaN and a
     :class:`~mixed_signals.errors.ValidityWarning`. Below the sample size at
@@ -134,6 +150,8 @@ References:
 """
 
 _HALF_LOG_TWO_PI: Final = 0.5 * math.log(2 * math.pi)
+# * The image that maps a point to itself: sign 1, shift 0.
+_IDENTITY_IMAGE: Final = (1.0, 0.0)
 # * Panels per quadrature strip of IMAGE_REACH bandwidths: each spans half a bandwidth.
 _STRIP_PANELS: Final = 24
 _LEGENDRE_ORDER: Final = 8
@@ -177,6 +195,7 @@ class KernelDensity(Estimator):
         space: Parameter space of the samples.
         image_signs: Sign of each axis in every image of a point, (I, D).
         image_shifts: Shift of each axis in every image of a point, (I, D).
+            Concrete samples keep only the images that reach the data.
 
     References:
         :cite:t:`jax2022gaussian`; :cite:t:`silverman1986density`.
@@ -211,7 +230,13 @@ class KernelDensity(Estimator):
 
         Returns:
             The fitted estimate, NaN if the covariance of the samples is
-            singular.
+            singular. For concrete samples its image table holds only the
+            images within :data:`~mixed_signals.estimators.base.IMAGE_REACH`
+            kernel widths of the data on every axis; each dropped term lies
+            below e^(−72) of the kernel maximum, so log densities equal the full
+            sum to float64 rounding wherever the density exceeds about 1e-14
+            of that maximum. Inside ``jax.jit`` the table follows the widest kernel
+            the samples admit.
 
         Raises:
             ValueError: If the shapes do not fit the space, or concrete values
@@ -244,7 +269,8 @@ class KernelDensity(Estimator):
         )
         factor = _bandwidth_factor(kde.neff, size, settings)
         covariance_factor = factor_covariance(kde.covariance / factor**2)
-        if _is_concrete(samples_array, weights_array):
+        concrete = _is_concrete(samples_array, weights_array)
+        if concrete:
             if (reason := _singularity(covariance_factor, space)) is not None:
                 _warn(f"the kernel density estimate is NaN: {reason}")
             _warn_about_sample_size(float(kde.neff), size)
@@ -255,6 +281,10 @@ class KernelDensity(Estimator):
             else float(settings.bandwidth)
         )
         axis_images, covered = _axis_images(space, widths, largest_factor)
+        if concrete:
+            axis_images = _reachable_images(
+                axis_images, space, widths, unwrapped, weights_array, centres
+            )
         signs, shifts = _image_table(axis_images)
         valid = jnp.isfinite(covariance_factor.log_determinant) & covered
         estimator = cls(
@@ -372,6 +402,62 @@ def _axis_images(
             )
             covered = covered & _covers(width, length, reflections, 2.0)
     return axis_images, covered
+
+
+def _reachable_images(
+    axis_images: list[list[tuple[float, float]]],
+    space: ParamSpace,
+    widths: Float[Array, " param"],
+    samples: Float[Array, "sample param"],
+    log_weights: Float[Array, " sample"],
+    centres: Float[Array, " circle"],
+) -> list[list[tuple[float, float]]]:
+    """Return the images of every axis that a valid query point can bring near the data.
+
+    A query point lies in the domain of its axis: the bounds of an interval,
+    the real line, or one period about the circular mean of a circle, where
+    :func:`_reduce_circles` maps it. An image stays when the image of that
+    domain comes within :data:`~mixed_signals.estimators.base.IMAGE_REACH`
+    kernel widths of the data of positive weight; the identity always stays,
+    and an axis with a non-finite width keeps all its images.
+    """
+    held = (log_weights > -jnp.inf)[:, None]
+    lows = jnp.min(jnp.where(held, samples, jnp.inf), axis=0).tolist()
+    highs = jnp.max(jnp.where(held, samples, -jnp.inf), axis=0).tolist()
+    circle_centres = dict(zip(_circle_positions(space), centres.tolist(), strict=True))
+    reachable = []
+    for position, (parameter, images) in enumerate(
+        zip(space.parameters, axis_images, strict=True)
+    ):
+        width = float(widths[position])
+        if not math.isfinite(width):
+            reachable.append(images)
+            continue
+        if position in circle_centres:
+            half = _period(space, position) / 2
+            domain = (circle_centres[position] - half, circle_centres[position] + half)
+        else:
+            domain = parameter.bounds
+        reach = IMAGE_REACH * width
+        reachable.append(
+            [
+                (sign, shift)
+                for sign, shift in images
+                if (sign, shift) == _IDENTITY_IMAGE
+                or _gap_to_data(domain, sign, shift, lows[position], highs[position])
+                <= reach
+            ]
+        )
+    return reachable
+
+
+def _gap_to_data(
+    domain: tuple[float, float], sign: float, shift: float, low: float, high: float
+) -> float:
+    """Return the distance from the image of a domain to the data span [low, high]."""
+    ends = (sign * domain[0] + shift, sign * domain[1] + shift)
+    # * Infinite ends of a one-sided interval stay infinite, so the finite side decides.
+    return max(0.0, min(ends) - high, low - max(ends))
 
 
 def _warn_about_sample_size(effective_sample_size: float, size: int) -> None:

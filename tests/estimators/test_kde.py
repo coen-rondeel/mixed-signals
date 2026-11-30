@@ -393,6 +393,178 @@ def test_minimum_sample_sizes_follow_silverman_criterion() -> None:
     assert special.gamma(1.0) == 1.0
 
 
+# * Images that reach the data
+
+
+def traced_fit(samples: np.ndarray, space: ParamSpace) -> KernelDensity:
+    """Fit inside ``jax.jit``, where the widest kernel sets the images."""
+    fitted: KernelDensity = jax.jit(
+        lambda values: KernelDensity.fit(values, None, space)
+    )(samples)
+    return fitted
+
+
+def axis_images(fitted: KernelDensity, axis: int) -> set[tuple[float, float]]:
+    """Return the (sign, shift) pairs that the image table holds along one axis."""
+    return {
+        (signs[axis], shifts[axis])
+        for signs, shifts in zip(fitted.image_signs, fitted.image_shifts, strict=True)
+    }
+
+
+def assert_same_density(
+    pruned: KernelDensity, traced: KernelDensity, points: np.ndarray
+) -> None:
+    """Check that two fits agree to 1e-12 wherever the density exceeds 1e-12 of peak."""
+    first = np.exp(np.asarray(pruned.log_density(points)))
+    second = np.exp(np.asarray(traced.log_density(points)))
+    kept = second > 1e-12 * second.max()
+    assert kept.sum() > 10
+    np.testing.assert_allclose(first[kept], second[kept], rtol=1e-12)
+    np.testing.assert_array_equal(first[~kept] == 0.0, second[~kept] == 0.0)
+
+
+def test_pruned_images_give_the_density_of_the_widest_kernel_count() -> None:
+    """Dropping unreachable images changes no density beyond rounding."""
+    rng = np.random.default_rng(20)
+    size = 1_500
+    intervals = space_of(
+        {"name": "x0", "topology": "interval", "bounds": [0.0, 1.0]},
+        {"name": "x1", "topology": "interval", "bounds": [0.0, 1.0]},
+    )
+    near_bound = np.c_[rng.beta(0.8, 6.0, size), rng.beta(3.0, 3.0, size)]
+    circle_cut = zoo.wrapped_gaussians(0.0, width=0.7, param_count=2, correlation=0.4)
+    cut = np.asarray(circle_cut.sample(jax.random.key(21), size).samples[0, 0])
+    narrow = zoo.wrapped_gaussians(0.0, width=0.1, param_count=1)
+    far = np.array(narrow.sample(jax.random.key(22), size).samples[0, 0])
+    far[:, 0] = (far[:, 0] + math.pi) % TWO_PI
+    half_line = space_of(
+        {"name": "x0", "topology": "interval", "bounds": [0.0, math.inf]},
+        {"name": "x1", "topology": "interval", "bounds": [-math.inf, 2.0]},
+    )
+    sided = np.c_[rng.exponential(0.7, size), 2.0 - rng.exponential(1.0, size)]
+    mixed = space_of(
+        {"name": "x0", "topology": "interval", "bounds": [0.0, 1.0]}, {"name": "x1"}
+    )
+    with_line = np.c_[rng.beta(0.8, 3.0, size), rng.normal(size=size)]
+    # * A one-sided interval has two images in any case, and the data reach both here.
+    for samples, space, fewer in (
+        (near_bound, intervals, True),
+        (cut, circle_cut.space, True),
+        (far, narrow.space, True),
+        (sided, half_line, False),
+        (with_line, mixed, True),
+    ):
+        pruned = KernelDensity.fit(samples, None, space)
+        traced = traced_fit(samples, space)
+        assert len(pruned.image_shifts) <= len(traced.image_shifts)
+        assert (len(pruned.image_shifts) < len(traced.image_shifts)) == fewer
+        lows, highs = samples.min(axis=0), samples.max(axis=0)
+        spread = highs - lows
+        grid = rng.uniform(lows - 0.2 * spread, highs + 0.2 * spread, (400, len(space)))
+        assert_same_density(pruned, traced, np.vstack([grid, samples[:100]]))
+        assert float(pruned.log_normaliser) == float(traced.log_normaliser) == 0.0
+
+
+def test_a_narrow_posterior_in_a_wide_box_keeps_only_the_identity() -> None:
+    """Neither mirror images nor windings reach a narrow posterior far from the ends."""
+    rng = np.random.default_rng(23)
+    wide = space_of(
+        {"name": "x0", "topology": "interval", "bounds": [0.0, 100.0]},
+        {"name": "x1", "topology": "circle", "bounds": [0.0, TWO_PI]},
+    )
+    samples = np.c_[rng.normal(50.0, 1.0, 500), rng.normal(math.pi, 0.05, 500)]
+    fitted = KernelDensity.fit(samples, None, wide)
+    assert fitted.image_shifts == ((0.0, 0.0),)
+    assert fitted.image_signs == ((1.0, 1.0),)
+    assert len(traced_fit(samples, wide).image_shifts) > 1
+
+
+def test_the_identity_stays_when_no_image_reaches_the_data() -> None:
+    """Data far outside the bounds leave only the identity, never an empty table."""
+    rng = np.random.default_rng(24)
+    space = space_of(
+        {"name": "x0", "topology": "interval", "bounds": [0.0, 1.0]}, {"name": "x1"}
+    )
+    outside = np.c_[rng.normal(50.0, 0.1, 300), rng.normal(size=300)]
+    fitted = KernelDensity.fit(outside, None, space)
+    assert fitted.image_signs == ((1.0, 1.0),)
+    assert fitted.image_shifts == ((0.0, 0.0),)
+
+
+def test_a_posterior_touching_both_bounds_keeps_both_mirrors() -> None:
+    """Each bound reflects into the interval, so both mirror images stay."""
+    rng = np.random.default_rng(25)
+    length = 0.05
+    space = space_of(
+        {"name": "x0", "topology": "interval", "bounds": [0.0, length]}, {"name": "x1"}
+    )
+    samples = np.c_[rng.uniform(0.0, length, 300), rng.normal(size=300)]
+    fitted = KernelDensity.fit(samples, None, space)
+    images = axis_images(fitted, 0)
+    assert (-1.0, 0.0) in images
+    assert (-1.0, 2 * length) in images
+    assert (1.0, 0.0) in images
+    traced = traced_fit(samples, space)
+    points = np.c_[rng.uniform(0.0, length, 300), samples[:, 1]]
+    assert_same_density(fitted, traced, points)
+
+
+def test_a_mirror_image_stays_only_on_the_side_of_the_bound_the_data_reach() -> None:
+    """On a half line the mirror image drops out for data far from the bound."""
+    rng = np.random.default_rng(26)
+    space = space_of(
+        {"name": "x0", "topology": "interval", "bounds": [0.0, math.inf]},
+        {"name": "x1"},
+    )
+    other = rng.normal(size=400)
+    near = KernelDensity.fit(np.c_[rng.exponential(1.0, 400), other], None, space)
+    far = KernelDensity.fit(np.c_[rng.normal(80.0, 1.0, 400), other], None, space)
+    assert axis_images(near, 0) == {(1.0, 0.0), (-1.0, 0.0)}
+    assert axis_images(far, 0) == {(1.0, 0.0)}
+
+
+def test_samples_without_weight_do_not_keep_images() -> None:
+    """Only the data of positive weight decide which images reach them."""
+    rng = np.random.default_rng(27)
+    space = space_of(
+        {"name": "x0", "topology": "interval", "bounds": [0.0, 100.0]}, {"name": "x1"}
+    )
+    samples = np.c_[rng.normal(50.0, 1.0, 300), rng.normal(size=300)]
+    samples[0, 0] = 1.0
+    log_weights = np.zeros(300)
+    assert len(KernelDensity.fit(samples, log_weights, space).image_shifts) == 2
+    log_weights[0] = -np.inf
+    assert KernelDensity.fit(samples, log_weights, space).image_shifts == ((0.0, 0.0),)
+
+
+def test_an_axis_without_a_kernel_width_keeps_all_its_images() -> None:
+    """With one sample of weight the widths are NaN and nothing is dropped."""
+    rng = np.random.default_rng(28)
+    space = space_of(
+        {"name": "x0", "topology": "circle", "bounds": [0.0, TWO_PI]}, {"name": "x1"}
+    )
+    samples = rng.normal(size=(30, 2))
+    log_weights = np.full(30, -np.inf)
+    log_weights[0] = 0.0
+    with pytest.warns(ValidityWarning):
+        fitted = KernelDensity.fit(samples, log_weights, space)
+    traced = jax.jit(lambda values: KernelDensity.fit(values, log_weights, space))(
+        samples
+    )
+    assert fitted.image_shifts == traced.image_shifts
+    assert math.isnan(float(fitted.log_density(np.zeros(2))))
+
+
+def test_a_wide_kernel_on_a_circle_keeps_the_neighbouring_windings() -> None:
+    """A posterior that spans the circle reaches the windings on both sides."""
+    case = zoo.wrapped_gaussians(0.0, width=1.5, param_count=1)
+    samples = case.sample(jax.random.key(29), 2_000).samples[0, 0]
+    fitted = KernelDensity.fit(samples, None, case.space)
+    shifts = {shift for (shift,) in fitted.image_shifts}
+    assert {-TWO_PI, 0.0, TWO_PI} <= shifts
+
+
 # * Transformations and plots
 
 
@@ -439,4 +611,10 @@ def test_cantuccio_contours_agree_with_the_estimate() -> None:
         fast=False,
         periodic=(0.0, TWO_PI),
     )
-    np.testing.assert_allclose(density_of(wrapped)(grid[:, None]), density, rtol=1e-8)
+    # * Far from the data, below 1e-12 of the peak, dropped windings change the tail.
+    np.testing.assert_allclose(
+        density_of(wrapped)(grid[:, None]),
+        density,
+        rtol=1e-8,
+        atol=1e-12 * density.max(),
+    )

@@ -25,10 +25,17 @@ from mixed_signals.core.samples import (
 )
 from mixed_signals.core.space import Parameter, ParamSpace
 from mixed_signals.core.topology import Topology
+from mixed_signals.engines._common import flat_space
 from mixed_signals.estimators import KernelDensity, KernelDensitySettings
 from mixed_signals.metrics.marginal import shared_bandwidth_factor
 from mixed_signals.report import corner
-from mixed_signals.report._style import REFERENCE, SERIES_COLOURS
+from mixed_signals.report._style import (
+    REFERENCE,
+    REPORT_STYLE,
+    SERIES_COLOURS,
+    new_figure,
+    style_context,
+)
 from mixed_signals.report.corner import (
     CONTOUR_LEVELS,
     bounded_parameters,
@@ -86,6 +93,90 @@ def kernel_density(
         sub_space,
         KernelDensitySettings(bandwidth=factor),
     )
+
+
+def circle_between_lines() -> tuple[list[tuple[str, SampleSet]], ParamSpace]:
+    """Return two posteriors of a real axis, a circle and a second real axis."""
+    rng = np.random.default_rng(5)
+    space = ParamSpace(
+        parameters=(
+            Parameter(name="first"),
+            Parameter(
+                name="phase", topology=Topology.CIRCLE, bounds=(0.0, 2 * math.pi)
+            ),
+            Parameter(name="second"),
+        )
+    )
+    sets = []
+    for shift, name in ((0.0, "one"), (0.4, "two")):
+        samples = np.c_[
+            rng.normal(10.0 + shift, 1.0, 300),
+            np.mod(rng.normal(shift, 0.4, 300), 2 * math.pi),
+            rng.normal(-300.0, 20.0 * (1.0 + shift), 300),
+        ]
+        log_weights = rng.normal(0.0, 0.3, 300)
+        sets.append((name, SampleSet(samples, log_weights=log_weights)))
+    return sets, space
+
+
+def only_circles() -> tuple[list[tuple[str, SampleSet]], ParamSpace]:
+    """Return two posteriors of two circles, so that every panel is redrawn."""
+    rng = np.random.default_rng(6)
+    space = ParamSpace(
+        parameters=tuple(
+            Parameter(name=name, topology=Topology.CIRCLE, bounds=(0.0, 2 * math.pi))
+            for name in ("phase", "azimuth")
+        )
+    )
+    sets = [
+        (name, SampleSet(np.mod(rng.normal(shift, 0.5, (300, 2)), 2 * math.pi)))
+        for shift, name in ((0.0, "one"), (0.3, "two"))
+    ]
+    return sets, space
+
+
+def railed_pair() -> tuple[list[tuple[str, SampleSet]], ParamSpace]:
+    """Return the posteriors of a zoo case with a railed first parameter of three."""
+    case = zoo.railed_gaussians([0.3, 1.0], param_count=3)
+    return posterior_sets(case), case.space
+
+
+def cantuccio_limits(
+    sets: list[tuple[str, SampleSet]], space: ParamSpace, factor: float
+) -> dict[tuple[int, int], tuple[tuple[float, float], tuple[float, float]]]:
+    """Return the limits that cantuccio sets on every panel for the full data."""
+    flat = flat_space(space)
+    labels = corner._axis_labels(flat)
+    centres = corner._pooled_centres([sample_set for _, sample_set in sets], flat)
+    values = [
+        corner._unwrapped_samples(sample_set, flat, centres) for _, sample_set in sets
+    ]
+    with style_context():
+        figure = new_figure(2.0 * len(flat), 2.0 * len(flat))
+        axes = figure.subplots(len(flat), len(flat), squeeze=False)
+        cantuccio.cornerplot(
+            [dict(zip(labels, array.T, strict=True)) for array in values],
+            columns=labels,
+            weights=[
+                np.asarray(sample_set.normalized_weights()[0, 0])
+                for _, sample_set in sets
+            ],
+            diag_mode="kde",
+            offdiag_mode="kde",
+            kde_kwargs={"bandwidth": factor, "fast": False},
+            periodic=None,
+            stylefile=REPORT_STYLE,
+            fig=figure,
+            axes=axes,
+        )
+    return {
+        (row, column): (
+            tuple(axes[row, column].get_xlim()),
+            tuple(axes[row, column].get_ylim()),
+        )
+        for row in range(len(flat))
+        for column in range(row + 1)
+    }
 
 
 def weighted_set(size: int, zero_weights: int, key: int = 0) -> SampleSet:
@@ -313,6 +404,103 @@ def test_a_panel_without_bounds_or_circles_is_not_redrawn(
     assert sorted(calls) == [1, 1, 2, 2, 2, 2]
 
 
+def test_cantuccio_receives_no_marked_column_and_still_labels_every_panel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Marked columns leave the dictionaries, so cantuccio estimates only the others."""
+    sets, space = circle_between_lines()
+    received: list[tuple[list[dict[str, np.ndarray]], list[str]]] = []
+    original = cantuccio.cornerplot
+
+    def spy(
+        samples: list[dict[str, np.ndarray]], *arguments: Any, **keywords: Any
+    ) -> Any:
+        received.append((samples, keywords["columns"]))
+        return original(samples, *arguments, **keywords)
+
+    one_dimensional: list[np.ndarray] = []
+    two_dimensional: list[tuple[np.ndarray, np.ndarray]] = []
+    original_1d, original_2d = cantuccio.corner.kde_1d, cantuccio.corner.kde_2d
+
+    def spy_1d(data: np.ndarray, *arguments: Any, **keywords: Any) -> Any:
+        one_dimensional.append(data)
+        return original_1d(data, *arguments, **keywords)
+
+    def spy_2d(
+        horizontal: np.ndarray, vertical: np.ndarray, *arguments: Any, **keywords: Any
+    ) -> Any:
+        two_dimensional.append((horizontal, vertical))
+        return original_2d(horizontal, vertical, *arguments, **keywords)
+
+    monkeypatch.setattr(cantuccio, "cornerplot", spy)
+    monkeypatch.setattr(cantuccio.corner, "kde_1d", spy_1d)
+    monkeypatch.setattr(cantuccio.corner, "kde_2d", spy_2d)
+    figure = draw(sets, space)
+    ((chains, columns),) = received
+    assert columns == ["first", "phase", "second"]
+    assert [list(chain) for chain in chains] == [["first", "second"]] * 2
+    # * Two posteriors each estimate the two plain diagonals and their one panel.
+    assert len(one_dimensional) == 4
+    assert len(two_dimensional) == 2
+    plain_first = np.asarray(sets[0][1].samples[0, 0][:, 0])
+    assert any(np.array_equal(data, plain_first) for data in one_dimensional)
+    # * Every panel still carries the label and the ticks that cantuccio sets.
+    for position, name in enumerate(space.names):
+        assert figure.axes[6 + position].get_xlabel() == name
+    assert figure.axes[3].get_ylabel() == "phase"
+    assert figure.axes[6].get_ylabel() == "second"
+    assert figure.axes[0].get_ylabel() == ""
+    for index in (0, 3, 4, 6, 7, 8):
+        assert len(figure.axes[index].get_xticks()) > 1
+
+
+@pytest.mark.parametrize(
+    "build",
+    [circle_between_lines, only_circles, railed_pair],
+    ids=lambda function: function.__name__,
+)
+def test_the_limits_of_marked_panels_are_those_cantuccio_sets_for_the_full_data(
+    build: Callable[[], tuple[list[tuple[str, SampleSet]], ParamSpace]],
+) -> None:
+    """The diagonal limits follow the sample span, and every panel copies them."""
+    sets, space = build()
+    factor = overview_factor([sample_set for _, sample_set in sets])
+    reference = cantuccio_limits(sets, space, factor)
+    figure = draw(sets, space, factor=factor)
+    count = len(space)
+    assert corner.bounded_parameters(sets, space, factor)
+    for (row, column), (x_limits, y_limits) in reference.items():
+        panel = figure.axes[count * row + column]
+        np.testing.assert_allclose(panel.get_xlim(), x_limits, rtol=1e-12)
+        if row != column:
+            np.testing.assert_allclose(panel.get_ylim(), y_limits, rtol=1e-12)
+
+
+def test_cantuccio_estimates_nothing_when_every_parameter_is_marked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The figure is laid out and drawn although cantuccio gets empty dictionaries."""
+    sets, space = only_circles()
+    original = cantuccio.cornerplot
+    received: list[list[dict[str, np.ndarray]]] = []
+
+    def spy(
+        samples: list[dict[str, np.ndarray]], *arguments: Any, **keywords: Any
+    ) -> Any:
+        received.append(samples)
+        return original(samples, *arguments, **keywords)
+
+    monkeypatch.setattr(cantuccio, "cornerplot", spy)
+    figure = draw(sets, space)
+    assert received == [[{}, {}]]
+    panel = figure.axes[2]
+    assert (panel.get_xlabel(), panel.get_ylabel()) == ("phase", "azimuth")
+    assert figure.axes[3].get_xlabel() == "azimuth"
+    assert len(density_lines(figure.axes[0])) == 2
+    contours = [item for item in figure.axes[2].collections if hasattr(item, "levels")]
+    assert len(contours) == 2
+
+
 def test_a_panel_whose_levels_reach_the_maximum_draws_no_contour(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -425,16 +613,15 @@ def test_a_circle_across_its_cut_stays_whole(monkeypatch: pytest.MonkeyPatch) ->
     sets = posterior_sets(case)
     raw = np.asarray(sets[0][1].samples[0, 0][:, 0])
     assert np.ptp(raw) > 0.9 * 2 * math.pi, "the reference must straddle the cut"
-    recorded: list[Any] = []
-    original = cantuccio.cornerplot
+    recorded: list[np.ndarray] = []
+    original = corner._grid_density
 
-    def spy(
-        samples: list[dict[str, np.ndarray]], *arguments: Any, **keywords: Any
-    ) -> Any:
-        recorded.extend(samples)
+    def spy(samples: np.ndarray, *arguments: Any, **keywords: Any) -> Any:
+        # * The circle is the first parameter of every redrawn panel of this case.
+        recorded.append(np.asarray(samples[:, 0]))
         return original(samples, *arguments, **keywords)
 
-    monkeypatch.setattr(cantuccio, "cornerplot", spy)
+    monkeypatch.setattr(corner, "_grid_density", spy)
     figure = draw(sets, case.space)
     period = case.space.parameters[0].period
     assert period is not None
@@ -443,8 +630,8 @@ def test_a_circle_across_its_cut_stays_whole(monkeypatch: pytest.MonkeyPatch) ->
     centre = float(
         circular_mean(pooled, log_weights, period, case.space.parameters[0].bounds[0])
     )
-    for columns in recorded:
-        circle = columns["x0"]
+    assert len(recorded) == 2 * 2
+    for circle in recorded:
         assert np.ptp(circle) < 0.7 * period
         assert abs(np.mean(circle) - centre) < period / 2
         assert (circle >= centre - period / 2).all()

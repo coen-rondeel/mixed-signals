@@ -34,6 +34,12 @@ Bounded parameters
     1985) and windings on circles. A bound is reached when it lies within
     :data:`~mixed_signals.estimators.base.IMAGE_REACH` kernel widths of the
     nearest sample, the reach at which the estimate adds images itself.
+    The columns of those parameters stay out of the dictionaries that go to
+    cantuccio, which then estimates only the other panels but still lays out,
+    labels and ticks every one. The plot gives the diagonal of each left-out
+    parameter the limits that cantuccio would have found, the span of the
+    samples of all posteriors with the margins of matplotlib, and cantuccio's
+    own synchronisation copies them to the panels of its row and column.
 Size
     A plot of D parameters is 2 D inches square. marimo saves a figure at twice its
     dpi and shows it at 100 pixels per inch, so the page shows the plot 200 D
@@ -347,8 +353,20 @@ def corner_plot(
             dpi=_figure_dpi(inches),
         )
         axes = figure.subplots(count, count, squeeze=False)
+        _preset_marked_limits(axes, marked, values)
+        # * cantuccio skips a panel that lacks a column, but still labels and ticks it.
+        estimated = [
+            {
+                label: column
+                for label, column, is_marked in zip(
+                    labels, array.T, marked, strict=True
+                )
+                if not is_marked
+            }
+            for array in values
+        ]
         cantuccio.cornerplot(
-            [dict(zip(labels, array.T, strict=True)) for array in values],
+            estimated,
             columns=labels,
             weights=weights,
             labels=names,
@@ -496,6 +514,30 @@ def _reaches_bound(
     return bool(held.min() - lower <= reach or upper - held.max() <= reach)
 
 
+def _preset_marked_limits(
+    axes: np.ndarray, marked: Sequence[bool], values: Sequence[np.ndarray]
+) -> None:
+    """Give the diagonal of each marked parameter the limits that cantuccio would find.
+
+    cantuccio draws a diagonal line from the smallest to the largest sample of each
+    posterior, and matplotlib autoscales the limits to those spans and its margins.
+    Its own sync then copies the limits of a diagonal to the panels of its row and
+    column.
+    """
+    for position, is_marked in enumerate(marked):
+        if not is_marked:
+            continue
+        panel = axes[position, position]
+        spans = [
+            (extreme, 0.0)
+            for array in values
+            for extreme in (array[:, position].min(), array[:, position].max())
+        ]
+        panel.update_datalim(spans, updatey=False)
+        panel.autoscale_view(scaley=False)
+        panel.set_xlim(panel.get_xlim())
+
+
 def _grid_limits(
     limits: tuple[float, float], parameter: Parameter, centre: float | None
 ) -> tuple[float, float]:
@@ -520,7 +562,7 @@ def _redraw(
     colours: Sequence[str],
     levels: Sequence[float],
 ) -> None:
-    """Replace every panel of a marked parameter by the package's own estimate."""
+    """Draw every panel of a marked parameter from the package's own estimate."""
     settings = KernelDensitySettings(bandwidth=factor)
     for row in range(len(space)):
         for column in range(row + 1):
@@ -580,9 +622,7 @@ def _draw_diagonal(
     densities: Sequence[np.ndarray],
     colours: Sequence[str],
 ) -> None:
-    """Replace the lines of a diagonal panel; its floor stays 0 and its top follows."""
-    for line in list(panel.lines):
-        line.remove()
+    """Draw the lines of a diagonal panel; its floor stays 0 and its top follows."""
     grid = np.linspace(*limits, _DIAGONAL_POINTS)
     for density, colour in zip(densities, colours, strict=True):
         panel.plot(grid, density, color=colour, linewidth=LINE_WIDTH)
@@ -596,10 +636,8 @@ def _draw_contours(
     colours: Sequence[str],
     levels: Sequence[float],
 ) -> None:
-    """Replace the contours of an off-diagonal panel, keeping its limits."""
+    """Draw the contours of an off-diagonal panel, keeping its limits."""
     x_limits, y_limits = panel.get_xlim(), panel.get_ylim()
-    for collection in list(panel.collections):
-        collection.remove()
     mesh_x, mesh_y = np.meshgrid(
         np.linspace(*limits[0], _PANEL_POINTS), np.linspace(*limits[1], _PANEL_POINTS)
     )
