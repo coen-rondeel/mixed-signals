@@ -53,7 +53,16 @@ Zoo check
     with neighbour counts chosen per sample as kldest implements it
     (Hartung 2024), did not remove it, so the σ_eff of kNN KL rows needs a
     zoo calibration (see :ref:`validation-knn-ranks` and
-    :ref:`validation-knn-kl-calibration`).
+    :ref:`validation-knn-kl-calibration`). At N = 1 000, in 11 and 16
+    dimensions, the closed-form maps of the null-subtracted JS and Hellinger
+    values miss in opposite directions. The mean of the null that a JS row
+    subtracts belongs to one pooled sample, whereas the estimate of two
+    separated posteriors carries no such bias, a fully separated pair giving an
+    estimate close to ln 2, so the JS value overcorrects: its map read σ_eff
+    1.06 and 1.14 times the shift at 2σ and gave NaN from 4σ. The Hellinger map
+    read low, 0.92 to 0.96 times the shift at D = 11 from 2σ to 6σ. So the σ_eff
+    of kNN JS and Hellinger rows comes from a run-time curve (see
+    :mod:`mixed_signals.sigma.calibration`).
 Weights
     The estimators assume equally weighted, independent draws (Wang,
     Kulkarni and Verdú 2009). Samples of zero weight leave every search;

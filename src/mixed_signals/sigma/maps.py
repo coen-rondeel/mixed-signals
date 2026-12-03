@@ -8,7 +8,8 @@
     √(2 KL); KS and Kuiper's V give 2Φ⁻¹((1 + D)/2), because for a shift F − G
     keeps one sign and V = D; the Hellinger total and location terms give
     √(−8 ln(1 − H²)) (Bhattacharyya 1943; Fukunaga 1990). The kNN rows of
-    ``hellinger`` share the last map.
+    ``kl``, ``js`` and ``hellinger`` invert a calibration curve instead, as the
+    paragraph on the kNN rows describes.
 Kernel metrics
     Two unit Gaussians in D dimensions shifted by Δ differ by
     x − y ~ N(Δ, 2I), so ‖x − y‖²/2 follows a noncentral χ² with D degrees
@@ -72,15 +73,25 @@ Kernel density estimates
     gives, widens each unit Gaussian to the variance 1 + f², so the marginal
     JS and Hellinger rows read the shift δ/√(1 + f²). With ``estimator="kde"``
     the maps of ``js`` and ``hellinger`` multiply by √(1 + f²) to undo it.
-kNN KL
+kNN rows
     The kNN estimate of the KL divergence (Wang, Kulkarni and Verdú 2009)
     reads low from four dimensions on in the zoo check of
     :mod:`mixed_signals.sigma.calibration` (see
     :ref:`validation-knn-kl-calibration`), by a ratio that depends on the
-    dimension, the sample counts and the shift. With ``estimator="knn"``,
-    :func:`sigma_eff` inverts a curve that
-    :func:`~mixed_signals.sigma.calibration.knn_kl_curve` measures on unit
-    Gaussians for the row.
+    dimension, the sample counts and the shift. At N = 1 000 in 11 and 16
+    dimensions, the closed-form map of the null-subtracted kNN JS value
+    (Lin 1991; Kozachenko and Leonenko 1987) overcorrects, because the null
+    bias of the estimate vanishes with the separation of the posteriors, and
+    that of the Hellinger value (Póczos and Schneider 2011) reads low; the
+    module description of :mod:`mixed_signals.sigma.calibration` gives the
+    numbers. With ``estimator="knn"``, :func:`sigma_eff` of ``kl``,
+    ``js`` and ``hellinger`` inverts a curve that
+    :func:`~mixed_signals.sigma.calibration.knn_curve` measures on unit
+    Gaussians for the row. Beyond the last point of a KL curve the shift grows
+    as the root of the value. The JS and Hellinger estimates saturate, so a
+    value above the top of its curve gives σ_eff as a lower bound, the first
+    grid shift at which the curve reaches its top, and
+    :func:`curve_lower_bound` says which values these are.
 r_eff
     The ratio of widths along one axis between two unit Gaussians that gives
     the same value, for rows that measure only a difference in width. The
@@ -136,7 +147,8 @@ Domains
     the metric's range, such as a KS statistic above one, gives NaN: KS and
     Hellinger above 1, MMD² above 2c, JS above ln 2 and AD above 8 ln 2 − 4.
     Values below zero are not outside the range, as the paragraph on signs
-    says.
+    says. The kNN rows of JS and Hellinger invert a curve instead, so above its
+    top they give a lower bound, no longer NaN.
 
 References:
     :cite:t:`kullback1951information`; :cite:t:`dowson1982frechet`;
@@ -148,7 +160,8 @@ References:
     :cite:t:`johnson1995continuous`; :cite:t:`janati2020entropic`;
     :cite:t:`peyre2019computational`; :cite:t:`lin1991divergence`;
     :cite:t:`pettitt1976two`; :cite:t:`scholz1987k`;
-    :cite:t:`silverman1986density`; :cite:t:`wang2009divergence`.
+    :cite:t:`silverman1986density`; :cite:t:`wang2009divergence`;
+    :cite:t:`poczos2011estimation`.
 """
 
 import functools
@@ -162,11 +175,11 @@ import jax
 import jax.numpy as jnp
 from jax.scipy.special import gammaln, ndtri
 from jax.typing import ArrayLike
-from jaxtyping import Array, Float
+from jaxtyping import Array, Bool, Float
 
 from mixed_signals.core.space import ParamSpace
 from mixed_signals.estimators.base import _warn
-from mixed_signals.sigma.calibration import CalibrationCurve
+from mixed_signals.sigma.calibration import KNN_CURVE_METRICS, CalibrationCurve
 from mixed_signals.transforms.whiten import Whitening
 from mixed_signals.zoo.closed_forms import normal_anderson_darling, normal_js
 
@@ -201,6 +214,9 @@ _QUADRATURE_LIMITS: Final[Mapping[str, float]] = MappingProxyType(
 
 _KDE_METRICS: Final = ("hellinger", "js")
 """Metrics whose rows can come from a marginal kernel density estimate."""
+
+_BOUNDED_CURVE_METRICS: Final = ("hellinger", "js")
+"""Metrics whose kNN estimate saturates, so that beyond its curve σ_eff is a bound."""
 
 
 class SubtractionSpace(StrEnum):
@@ -456,7 +472,8 @@ def sigma_eff(
     the magnitude of the value and gives the result the sign of the value, so
     a subtracted value below zero gives a negative σ_eff. A magnitude above
     the range of the metric gives NaN: KS and Hellinger above 1, MMD² above
-    2c, JS above ln 2 and AD above 8 ln 2 − 4. The JS and AD maps invert the
+    2c, JS above ln 2 and AD above 8 ln 2 − 4; the kNN rows of JS and
+    Hellinger give a lower bound instead. The JS and AD maps invert the
     quadratures of :mod:`mixed_signals.zoo.closed_forms` by bisection on
     shifts up to 20; both quadratures saturate beyond about 10σ, where σ_eff
     is not resolved.
@@ -472,25 +489,30 @@ def sigma_eff(
             ``js`` and ``hellinger`` only, multiplies the map by
             √(1 + f²) for the bandwidth factor f, because the kernel estimate
             widens each unit Gaussian to the variance 1 + f². ``"knn"`` with
-            ``kl`` inverts ``curve``. Any other name, such as ``"empirical"``
-            or ``"gaussian"``, and ``None``, leave the maps as they are.
+            ``kl``, ``js`` or ``hellinger`` inverts ``curve``. Any other name,
+            such as ``"empirical"`` or ``"gaussian"``, and ``None``, leave the
+            maps as they are.
         bandwidth: For ``mmd``, the kernel width ℓ; for ``estimator="kde"``,
             the bandwidth factor f of the row.
         dimension: For ``mmd`` and ``energy``, the dimension D = E + C + 2S
             of the space; for the sliced metrics, the number of coordinates
             the directions span, E + 2C + 3S.
-        curve: For ``kl`` with ``estimator="knn"``, the calibration curve of
-            :func:`~mixed_signals.sigma.calibration.knn_kl_curve`.
+        curve: For ``kl``, ``js`` and ``hellinger`` with ``estimator="knn"``,
+            the calibration curve of
+            :func:`~mixed_signals.sigma.calibration.knn_curve`.
 
     Returns:
-        σ_eff for each value; NaN outside the range of the metric.
+        σ_eff for each value; NaN outside the range of the metric. Above the
+        top of the curve of a kNN ``js`` or ``hellinger`` row it is a lower
+        bound, :func:`curve_lower_bound`.
 
     Raises:
         KeyError: If the metric has no map.
         ValueError: If a kernel or sliced metric lacks its bandwidth or
             dimension, the dimension is not a positive integer, the ``kde``
             estimator comes with another metric or without a bandwidth, or
-            ``kl`` with the ``knn`` estimator comes without a curve.
+            ``kl``, ``js`` or ``hellinger`` with the ``knn`` estimator comes
+            without a curve.
 
     References:
         :cite:t:`kullback1951information`; :cite:t:`smirnov1948table`;
@@ -539,15 +561,17 @@ def _magnitude_sigma(
                 cast(int, dimension),
             )
         return _energy_sigma(magnitudes, cast(int, dimension))
-    if metric in QUADRATURE_METRICS:
-        mapped = _quadrature_sigma(magnitudes, metric)
-    elif metric == "kl" and estimator == "knn":
+    if estimator == "knn" and metric in KNN_CURVE_METRICS:
         if curve is None:
             raise ValueError(
-                "the sigma_eff of 'kl' with the knn estimator needs its calibration"
-                " curve, from knn_kl_curve"
+                f"the sigma_eff of {metric!r} with the knn estimator needs its"
+                " calibration curve, from knn_curve"
             )
-        return _curve_sigma(magnitudes, curve)
+        return _curve_sigma(
+            magnitudes, curve, lower_bound=metric in _BOUNDED_CURVE_METRICS
+        )
+    if metric in QUADRATURE_METRICS:
+        mapped = _quadrature_sigma(magnitudes, metric)
     else:
         try:
             mapped = SIGMA_EFF_MAPS[metric](magnitudes)
@@ -893,9 +917,17 @@ _quadrature_sigma = _jit(_quadrature_sigma_kernel, "metric")
 
 
 def _curve_sigma(
-    magnitudes: Float[Array, " *leading"], curve: CalibrationCurve
+    magnitudes: Float[Array, " *leading"],
+    curve: CalibrationCurve,
+    *,
+    lower_bound: bool,
 ) -> Float[Array, " *leading"]:
-    """Invert a calibration curve, carrying its last ratio beyond its last point."""
+    """Invert a calibration curve, beyond its top by a bound or a √value continuation.
+
+    With ``lower_bound`` a magnitude above the top of the curve gives the first
+    grid shift at which the curve reaches its top. Without it, the last ratio
+    of shift to √value carries on.
+    """
     shifts = jnp.asarray(curve.shifts, dtype=jnp.float64)
     curve_values = jnp.asarray(curve.values, dtype=jnp.float64)
     if shifts.ndim != 1 or shifts.shape != curve_values.shape or shifts.size < 2:
@@ -905,8 +937,44 @@ def _curve_sigma(
         )
     last_shift, last_value = shifts[-1], curve_values[-1]
     inside = jnp.interp(magnitudes, curve_values, shifts)
-    # * Past the last point the shift grows as √value, as for a quadratic metric.
-    safe_last = jnp.where(last_value > 0, last_value, 1.0)
-    beyond = last_shift * jnp.sqrt(magnitudes / safe_last)
-    mapped = jnp.where(magnitudes <= last_value, inside, beyond)
+    if lower_bound:
+        # * The estimate saturates, so the curve resolves no shift past its top.
+        beyond = shifts[jnp.argmax(curve_values >= last_value)]
+    else:
+        # * Past the last point the shift grows as √value, as for a quadratic metric.
+        safe_last = jnp.where(last_value > 0, last_value, 1.0)
+        beyond = last_shift * jnp.sqrt(magnitudes / safe_last)
+    mapped = jnp.where(magnitudes > last_value, beyond, inside)
     return jnp.where(last_value > 0, mapped, jnp.nan)
+
+
+def curve_lower_bound(
+    metric: str,
+    value: Float[ArrayLike, " *leading"],
+    curve: CalibrationCurve,
+) -> Bool[Array, " *leading"]:
+    """Tell whether σ_eff of a kNN row is a lower bound, not a measurement.
+
+    The kNN JS and Hellinger estimates saturate once two clouds separate, so a
+    null-subtracted value whose magnitude lies above the top of the curve of
+    its row says only that the shift is at least the first grid shift that
+    reaches the top. :func:`sigma_eff` returns that shift. KL has no bound: it
+    carries its curve on beyond the last point. Call it outside
+    :func:`jax.jit`, on concrete values.
+
+    Args:
+        metric: Name of the metric of the row.
+        value: Null-subtracted values of the row.
+        curve: The calibration curve of the row, from
+            :func:`~mixed_signals.sigma.calibration.knn_curve`.
+
+    Returns:
+        A boolean for each value: true for ``js`` and ``hellinger`` where the
+        magnitude exceeds the top of a curve whose top is positive, false
+        otherwise, also for NaN.
+    """
+    values = jnp.asarray(value, dtype=jnp.float64)
+    if metric not in _BOUNDED_CURVE_METRICS:
+        return jnp.zeros(values.shape, dtype=bool)
+    top = jnp.asarray(curve.values, dtype=jnp.float64)[-1]
+    return (top > 0) & (jnp.abs(values) > top)

@@ -331,6 +331,39 @@ def test_the_slow_rows_run_on_request_with_their_extra_evaluations() -> None:
     assert len(rows(estimate, "median_bandwidth")) == 1
 
 
+@pytest.mark.parametrize(
+    ("null", "evaluations"),
+    [
+        # * The pair and its split are evaluated at each of 8 shifts, in 4 replicates.
+        ("permutation", 2 * 8 * 4),
+        # * The reference is split once per replicate, besides the 8 shifts.
+        ("split_half", (8 + 1) * 4),
+    ],
+)
+@pytest.mark.parametrize(
+    ("metric", "statistic"), [("js", "knn_js"), ("hellinger", "knn_hellinger")]
+)
+def test_the_js_and_hellinger_curves_take_the_evaluations_of_their_null(
+    metric: str, statistic: str, null: str, evaluations: int
+) -> None:
+    """The matched split costs two evaluations per shift, or one per replicate more."""
+    estimate = compare_cost(400, [f"{metric}:knn"], null=null)
+    curve = rows(estimate, f"{metric}_calibration")[0]
+    assert curve["estimator"] == "knn"
+    assert curve["evaluations"] == evaluations
+    assert curve["seconds"] == pytest.approx(evaluations * model(statistic, 400, 2))
+    assert rows(estimate, metric, estimator="knn")[0]["evaluations"] == 1 + DRAWS
+    assert rows(estimate, "kl_calibration") == []
+
+
+def test_the_kl_curve_costs_the_same_under_both_nulls() -> None:
+    """The KL curve keeps its zero baseline: the null construction changes nothing."""
+    for null in ("permutation", "split_half"):
+        estimate = compare_cost(400, ["kl:knn"], null=null)
+        curve = rows(estimate, "kl_calibration")[0]
+        assert curve["evaluations"] == 2 * (6 + 1) * 4
+
+
 def test_the_sliced_directions_fill_whole_bases_of_the_embedded_space() -> None:
     """With a circle and a sphere the bases are E + 2C + 3S rows long."""
     case = zoo.von_mises_fisher(0.5, euclidean_count=1)

@@ -63,9 +63,9 @@ from mixed_signals.metrics.ot.sliced import (
 from mixed_signals.nulls.plan import random_sides
 from mixed_signals.prng import derive_key
 from mixed_signals.sigma.calibration import (
-    KNN_KL_REPLICATES,
     KNN_KL_SHIFTS,
-    knn_kl_curve,
+    KNN_REPLICATES,
+    knn_curve,
 )
 from zoo_validation.report import (
     Cell,
@@ -735,14 +735,15 @@ def _costs(context: Context) -> Section:
             "kNN KL calibration curve",
             sizes.cap,
             functools.partial(
-                knn_kl_curve,
+                knn_curve,
+                "kl",
                 PARAM_COUNT,
                 sizes.cap,
                 sizes.cap,
                 key=key,
                 cap=sizes.cap,
                 shifts=KNN_KL_SHIFTS if not context.quick else (0.5, 1.0),
-                replicates=KNN_KL_REPLICATES if not context.quick else 1,
+                replicates=KNN_REPLICATES if not context.quick else 1,
             ),
             "-",
             False,

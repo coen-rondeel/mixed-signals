@@ -583,10 +583,10 @@ Reruns the check of session 12a.
 
 Supports:
 
-- {py:func}`mixed_signals.sigma.calibration.knn_kl_curve`
+- {py:func}`mixed_signals.sigma.calibration.knn_curve`
 - {py:data}`mixed_signals.sigma.calibration.KNN_KL_SHIFTS`
 
-Unit Gaussians, the second set shifted along one axis, with common random numbers across shifts as {py:func}`~mixed_signals.sigma.calibration.knn_kl_curve` draws them. The estimate is {py:func}`~mixed_signals.metrics.divergence.knn_kl_divergence` with k = 3, averaged over both directions, and its null is the mean estimate at zero shift of the same replicate. Replicates: 16 at N = 1 000, 4 at N = 3 000, 2 at N = 10 000. The recovery uses 16 comparisons per shift with 30 permutation draws, each with its own calibration curve. A claim tests the mean of the paired difference between σ_eff and the sample shift of the same replicate, the difference of the sample means along the shifted axis; the tolerance is 5% of the true shift plus the standard errors of the paired differences.
+Unit Gaussians, the second set shifted along one axis, with common random numbers across shifts as {py:func}`~mixed_signals.sigma.calibration.knn_curve` draws them. The estimate is {py:func}`~mixed_signals.metrics.divergence.knn_kl_divergence` with k = 3, averaged over both directions, and its null is the mean estimate at zero shift of the same replicate. Replicates: 16 at N = 1 000, 4 at N = 3 000, 2 at N = 10 000. The recovery uses 16 comparisons per shift with 30 permutation draws, each with its own calibration curve. A claim tests the mean of the paired difference between σ_eff and the sample shift of the same replicate, the difference of the sample means along the shifted axis; the tolerance is 5% of the true shift plus the standard errors of the paired differences.
 
 :::{table} The null-subtracted kNN KL (k = 3, both directions averaged) over the true KL of unit Gaussians, δ²/2, by sample count, dimension and shift.
 

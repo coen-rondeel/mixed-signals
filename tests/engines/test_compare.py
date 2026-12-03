@@ -1,8 +1,10 @@
 """Tests for ``compare``: modes, whitenings, recipes, rows, keys and argument checks."""
 
+import importlib
 import inspect
 import json
 import math
+import warnings
 from typing import Any
 
 import jax
@@ -24,8 +26,9 @@ from mixed_signals.engines.compare import (
     Scope,
     compare,
 )
-from mixed_signals.errors import SubsamplingWarning
+from mixed_signals.errors import SubsamplingWarning, ValidityWarning
 from mixed_signals.metrics.divergence import (
+    HELLINGER_NEIGHBOURS,
     JS_NEIGHBOURS,
     KL_NEIGHBOURS,
     knn_js_divergence,
@@ -35,8 +38,8 @@ from mixed_signals.metrics.marginal import marginal_distances, shared_bandwidth_
 from mixed_signals.metrics.moments import mean_shift
 from mixed_signals.nulls.permutation import permutation_null, permutation_side_size
 from mixed_signals.nulls.plan import null_draws
-from mixed_signals.sigma.calibration import knn_kl_curve
-from mixed_signals.sigma.maps import sigma_eff
+from mixed_signals.sigma.calibration import knn_curve
+from mixed_signals.sigma.maps import curve_lower_bound, null_subtract, sigma_eff
 from mixed_signals.sigma.thresholds import THRESHOLDS
 from mixed_signals.transforms.whiten import Whitening
 
@@ -441,6 +444,30 @@ def test_a_singular_covariance_gives_nan_rows_and_the_other_problem_goes_on() ->
         "bandwidth": None,
         "cap": 10_000,
     }
+
+
+def test_the_knn_rows_of_a_singular_covariance_have_no_curve_and_stay_nan() -> None:
+    """Without a whitening no curve is measured: the rows are NaN, with no flag."""
+    case, samples = shift_set(count=80)
+    broken = samples.samples.at[0, :, :, 1].set(0.5)
+    result = compare(
+        SampleSet(broken),
+        ["ref", "other"],
+        case.space,
+        key=KEY,
+        reference="ref",
+        draws=SMALL_DRAWS,
+        metrics=["kl:knn", "js:knn", "hellinger:knn"],
+    )
+    rows = pair_rows(result)
+    assert [row["metric"] for row in rows] == ["kl", "kl", "js", "hellinger"]
+    for row in rows:
+        assert math.isnan(row["value"])
+        assert math.isnan(row["sigma_eff"])
+        assert row["flag"] is False
+        assert {warning["category"] for warning in row["warnings"]} == {
+            "ValidityWarning"
+        }
 
 
 def test_a_degenerate_bandwidth_or_epsilon_leaves_its_rows_nan_with_a_warning() -> None:
@@ -1016,7 +1043,8 @@ def test_the_kl_calibration_curve_of_each_direction_inverts_its_row() -> None:
     for row, (first, second) in zip(
         rows, (("ref", "other"), ("other", "ref")), strict=True
     ):
-        curve = knn_kl_curve(
+        curve = knn_curve(
+            "kl",
             2,
             90,
             90,
@@ -1039,6 +1067,258 @@ def test_the_kl_calibration_curve_of_each_direction_inverts_its_row() -> None:
         assert row["sigma_eff"] == pytest.approx(expected, rel=1e-9)
     forward, reverse = (float(row["sigma_eff"]) for row in rows)
     assert forward != reverse
+
+
+KNN_RANKS = {
+    "kl": KL_NEIGHBOURS,
+    "js": JS_NEIGHBOURS,
+    "hellinger": HELLINGER_NEIGHBOURS,
+}
+
+
+def calibration_key(
+    metric: str, names: tuple[str, str], pair: tuple[str, str]
+) -> jax.Array:
+    """Return the key of the curve of a kNN row, from the path of the comparison."""
+    return prng.derive_key(
+        prng.root_key(KEY),
+        "compare",
+        0,
+        *names,
+        metric,
+        "knn",
+        *pair,
+        "calibration",
+    )
+
+
+def subtracted_value(row: dict[str, Any]) -> float:
+    """Return the null-subtracted value of a row, in the space of its metric."""
+    return float(
+        null_subtract(row["metric"], row["value"], np.array(row["null_draws"]))
+    )
+
+
+@pytest.mark.parametrize("metric", ["js", "hellinger"])
+def test_the_js_and_hellinger_rows_invert_the_curve_of_their_own_pair(
+    metric: str,
+) -> None:
+    """σ_eff of a row is that of its calibration curve, with the matched split."""
+    case, samples = shift_set(1.0, 90, seed=9)
+    result = compare(
+        samples,
+        ["ref", "other"],
+        case.space,
+        key=KEY,
+        reference="ref",
+        draws=SMALL_DRAWS,
+        metrics=["js:knn", "hellinger:knn", "kl:knn"],
+    )
+    row = one_row(result, metric)
+    assert row["warnings"] == []
+    curve = knn_curve(
+        metric,
+        2,
+        90,
+        90,
+        key=calibration_key(metric, ("ref", "other"), ("ref", "other")),
+        neighbours=KNN_RANKS[metric],
+    )
+    expected = float(
+        sigma_eff(metric, subtracted_value(row), estimator="knn", curve=curve)
+    )
+    assert row["sigma_eff"] == pytest.approx(expected, rel=1e-9)
+    # * The closed form of the Gaussians would read another shift.
+    closed_form = float(sigma_eff(metric, subtracted_value(row)))
+    assert row["sigma_eff"] != pytest.approx(closed_form, rel=1e-6)
+    assert not bool(curve_lower_bound(metric, subtracted_value(row), curve))
+
+
+def test_every_knn_row_has_the_curve_of_its_metric_and_direction() -> None:
+    """KL keeps two curves, one per direction; JS and Hellinger share one each."""
+    case, samples = shift_set(0.5, 60, seed=12)
+    result = compare(
+        samples,
+        ["ref", "other"],
+        case.space,
+        key=KEY,
+        reference="ref",
+        draws=SMALL_DRAWS,
+        metrics=["kl:knn", "js:knn", "hellinger:knn"],
+    )
+    assert [row["metric"] for row in pair_rows(result)] == [
+        "kl",
+        "kl",
+        "js",
+        "hellinger",
+    ]
+    for row in pair_rows(result):
+        assert row["estimator"] == "knn"
+        assert math.isfinite(row["sigma_eff"])
+    reverse = pair_rows(result, "kl")[1]
+    assert reverse["pair"] == ["other", "ref"]
+
+
+def test_a_well_separated_pair_gives_a_lower_bound_a_warning_and_a_flag() -> None:
+    """A value above the top of the curve is a lower bound: finite, warned, flagged."""
+    case = zoo.shifted_gaussians(10.0, param_count=4)
+    samples = case.sample(jax.random.key(0), 90, batch_size=1)
+    result = compare(
+        samples,
+        ["ref", "other"],
+        case.space,
+        key=KEY,
+        reference="ref",
+        draws=100,
+        metrics=["js:knn", "hellinger:knn", "kl:knn"],
+    )
+    for metric in ("js", "hellinger"):
+        row = one_row(result, metric)
+        curve = knn_curve(
+            metric,
+            4,
+            90,
+            90,
+            key=calibration_key(metric, ("ref", "other"), ("ref", "other")),
+            neighbours=KNN_RANKS[metric],
+        )
+        subtracted = subtracted_value(row)
+        top = float(curve.values[-1])
+        assert subtracted > top
+        # * The grid shift at which the curve first reaches its top is the bound.
+        bound = float(curve.shifts[int(jnp.argmax(curve.values >= top))])
+        assert row["sigma_eff"] == pytest.approx(bound, rel=1e-12)
+        assert row["flag"]
+        messages = [
+            warning["message"]
+            for warning in row["warnings"]
+            if warning["category"] == "ValidityWarning"
+        ]
+        (message,) = messages
+        assert f"{subtracted:.4g}" in message
+        assert f"{top:.4g}" in message
+        assert f"σ_eff = {bound:.4g} is a lower bound" in message
+        assert "no longer resolves the shift" in message
+    for row in pair_rows(result, "kl"):
+        assert all(
+            "lower bound" not in warning["message"] for warning in row["warnings"]
+        )
+    assert not any(
+        "lower bound" in warning["message"]
+        for row in pair_rows(result, "mean_shift")
+        for warning in row["warnings"]
+    )
+
+
+def test_the_split_half_null_calibrates_the_knn_rows_from_its_side_size() -> None:
+    """In mode A the curve splits the reference in two sides of the null's size."""
+    case, samples = shift_set(1.0, 100, seed=11)
+    result = compare(
+        samples,
+        ["ref", "other"],
+        case.space,
+        key=KEY,
+        reference="ref",
+        null="split_half",
+        draws=SMALL_DRAWS,
+        metrics=["js:knn", "hellinger:knn", "kl:knn"],
+    )
+    for metric in ("js", "hellinger"):
+        row = one_row(result, metric)
+        side_size = row["null_recipe"]["sample_size"]
+        assert row["null_recipe"]["construction"] == "split_half"
+        curve = knn_curve(
+            metric,
+            2,
+            100,
+            100,
+            key=calibration_key(metric, ("ref", "other"), ("ref", "other")),
+            construction="split_half",
+            side_sizes=(side_size, side_size),
+            neighbours=KNN_RANKS[metric],
+        )
+        expected = float(
+            sigma_eff(metric, subtracted_value(row), estimator="knn", curve=curve)
+        )
+        assert row["sigma_eff"] == pytest.approx(expected, rel=1e-9)
+    # * The KL curve has a zero baseline, so it does not read the construction.
+    for row, (first, second) in zip(
+        pair_rows(result, "kl"), (("ref", "other"), ("other", "ref")), strict=True
+    ):
+        curve = knn_curve(
+            "kl",
+            2,
+            100,
+            100,
+            key=calibration_key("kl", ("ref", "other"), (first, second)),
+            neighbours=KL_NEIGHBOURS,
+        )
+        expected = float(
+            sigma_eff("kl", subtracted_value(row), estimator="knn", curve=curve)
+        )
+        assert row["sigma_eff"] == pytest.approx(expected, rel=1e-9)
+
+
+def test_the_curve_splits_at_the_sides_of_the_null_when_n_eff_is_below_the_count() -> (
+    None
+):
+    """Correlated sets have a null of smaller sides, and the curve mirrors its size."""
+    case, samples = shift_set(1.0, 120, seed=15)
+    correlated = SampleSet(samples.samples, n_eff=jnp.full((1, 2), 60.0))
+    result = compare(
+        correlated,
+        ["ref", "other"],
+        case.space,
+        key=KEY,
+        reference="ref",
+        draws=SMALL_DRAWS,
+        metrics=["js:knn", "hellinger:knn"],
+    )
+    for metric in ("js", "hellinger"):
+        row = one_row(result, metric)
+        side = row["null_recipe"]["sample_size"]
+        assert side == 60
+        key = calibration_key(metric, ("ref", "other"), ("ref", "other"))
+        rank = KNN_RANKS[metric]
+        mirrored = knn_curve(
+            metric, 2, 120, 120, key=key, side_sizes=(side, side), neighbours=rank
+        )
+        by_counts = knn_curve(metric, 2, 120, 120, key=key, neighbours=rank)
+        subtracted = subtracted_value(row)
+        expected = float(sigma_eff(metric, subtracted, estimator="knn", curve=mirrored))
+        assert row["sigma_eff"] == pytest.approx(expected, rel=1e-9)
+        # * A split of the sides of the counts would give another curve and σ_eff.
+        other = float(sigma_eff(metric, subtracted, estimator="knn", curve=by_counts))
+        assert row["sigma_eff"] != pytest.approx(other, rel=1e-6)
+
+
+def test_the_warnings_of_a_curve_go_to_the_rows_of_its_own_recipe(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A curve that warns marks the rows of its recipe, and no other kNN row."""
+    original = knn_curve
+
+    def warning_curve(metric: str, *arguments: Any, **options: Any) -> Any:
+        if metric == "js":
+            warnings.warn(ValidityWarning("the js curve is unsure"), stacklevel=2)
+        return original(metric, *arguments, **options)
+
+    # * The package re-exports the function under the name of its module.
+    module = importlib.import_module("mixed_signals.engines.compare")
+    monkeypatch.setattr(module, "knn_curve", warning_curve)
+    case, samples = shift_set(0.5, 60, seed=14)
+    result = compare(
+        samples,
+        ["ref", "other"],
+        case.space,
+        key=KEY,
+        reference="ref",
+        draws=SMALL_DRAWS,
+        metrics=["kl:knn", "js:knn", "hellinger:knn"],
+    )
+    for row in pair_rows(result):
+        messages = [warning["message"] for warning in row["warnings"]]
+        assert (messages == ["the js curve is unsure"]) == (row["metric"] == "js")
 
 
 def test_the_cap_cuts_the_knn_sets_and_warns() -> None:

@@ -76,7 +76,13 @@ Nearest-neighbour rows
     only and the null cuts the prepared reference into two sides. The JS
     statistic takes the first min(N₁, N₂) samples of its two inputs, which are
     in random order, so that the sets of the observed value, the null sides and
-    the half-samples may differ in size.
+    the half-samples may differ in size. All three kNN rows are calibrated at run
+    time: the σ_eff of a row inverts a curve that
+    :func:`~mixed_signals.sigma.calibration.knn_curve` measures on unit Gaussians
+    at its dimension, sample counts and rank, one curve per KL direction and one
+    for JS and for Hellinger. A JS or Hellinger value above the top of its curve
+    gives σ_eff as a lower bound, with a
+    :class:`~mixed_signals.errors.ValidityWarning` in the row.
 Uncertainty
     ``uncertainty="null_std"`` reports the standard deviation of the null draws.
     ``"subsampling_bootstrap"`` reports the half-sample error of
@@ -185,8 +191,9 @@ from mixed_signals.nulls.plan import Construction, NullPlan, Statistic, null_dra
 from mixed_signals.nulls.split_half import split_half_null
 from mixed_signals.prng import derive_key
 from mixed_signals.reweight.importance import relative_efficiency
-from mixed_signals.sigma.calibration import CalibrationCurve, knn_kl_curve
+from mixed_signals.sigma.calibration import CalibrationCurve, knn_curve
 from mixed_signals.sigma.maps import (
+    curve_lower_bound,
     null_subtract,
     r_eff,
     sigma_eff,
@@ -233,6 +240,13 @@ _PACKAGE_DIRECTORY: Final = os.path.dirname(os.path.dirname(os.path.abspath(__fi
 
 _NAN: Final = math.nan
 
+_KNN_NEIGHBOURS: Final = {
+    "kl": KL_NEIGHBOURS,
+    "js": JS_NEIGHBOURS,
+    "hellinger": HELLINGER_NEIGHBOURS,
+}
+"""The rank k of the kNN estimator of each metric."""
+
 
 class _Row(NamedTuple):
     """What a result row needs beyond the evaluation of its family."""
@@ -269,7 +283,7 @@ class _Computed(NamedTuple):
     directions: Array | None = None
     sinkhorn_directions: Array | None = None
     sinkhorn_epsilon: float | None = None
-    curves: tuple[CalibrationCurve, CalibrationCurve] | None = None
+    curves: Mapping[str, tuple[CalibrationCurve, ...]] | None = None
 
 
 class _Built(NamedTuple):
@@ -322,9 +336,11 @@ class _Knn(NamedTuple):
 
     sets: _Sets
     plan: NullPlan
-    curves: tuple[CalibrationCurve, CalibrationCurve] | None
+    curves: Mapping[str, tuple[CalibrationCurve, ...]]
+    """The curves of each metric: two for KL, one for JS and for Hellinger."""
     records: list[WarningRecord]
-    curve_records: list[WarningRecord]
+    curve_records: dict[str, list[WarningRecord]]
+    """The warnings of the curves of each recipe."""
 
 
 class _PairInfo(NamedTuple):
@@ -1035,17 +1051,14 @@ def _family_rows(
         position = 0
         for recipe in recipes:
             metric = RECIPES[recipe].metric
-            neighbours = {
-                "kl": KL_NEIGHBOURS,
-                "js": JS_NEIGHBOURS,
-                "hellinger": HELLINGER_NEIGHBOURS,
-            }[metric]
-            settings = NearestNeighbourSettings(neighbours=neighbours).to_json()
+            settings = NearestNeighbourSettings(
+                neighbours=_KNN_NEIGHBOURS[metric]
+            ).to_json()
             rows_of_recipe = []
             for reverse in (False, True) if metric == "kl" else (False,):
                 curve = None
-                if metric == "kl" and computed.curves is not None:
-                    curve = computed.curves[int(reverse)]
+                if computed.curves is not None:
+                    curve = computed.curves[metric][int(reverse)]
                 rows_of_recipe.append(
                     _Row(
                         metric=metric,
@@ -1303,7 +1316,7 @@ def _prepare_knn(
     key: Callable[..., PRNGKeyArray],
     recipes: Sequence[str],
 ) -> _Knn:
-    """Prepare the sets, the null and the KL calibration of the kNN rows."""
+    """Prepare the sets, the null and the calibration curves of the kNN rows."""
     assert joint.first is not None
     assert joint.second is not None
     cap = arguments.cap
@@ -1349,27 +1362,37 @@ def _prepare_knn(
                 second_n_eff=n_second,
                 draws=arguments.draws,
             )
-    curves = None
-    with errors.capture_warnings() as curve_records:
-        if "kl:knn" in recipes:
-            curves = (
-                knn_kl_curve(
+    # * The split of a curve mirrors the sides of the null, also in size.
+    side_sizes = (int(plan.first.shape[1]), int(plan.second.shape[1]))
+    curves: dict[str, tuple[CalibrationCurve, ...]] = {}
+    curve_records: dict[str, list[WarningRecord]] = {}
+    for recipe in recipes:
+        metric = RECIPES[recipe].metric
+        # * KL reads both directions; JS and Hellinger are symmetric, so one curve.
+        directions = (
+            [
+                (targets[0], targets[1], first.name, second.name),
+                (targets[1], targets[0], second.name, first.name),
+            ]
+            if metric == "kl"
+            else [(targets[0], targets[1], first.name, second.name)]
+        )
+        with errors.capture_warnings() as records_of_recipe:
+            curves[metric] = tuple(
+                knn_curve(
+                    metric,
                     layout.dimension,
-                    targets[0],
-                    targets[1],
-                    key=key("kl", "knn", first.name, second.name, "calibration"),
-                    neighbours=KL_NEIGHBOURS,
+                    origin_count,
+                    target_count,
+                    key=key(metric, "knn", origin_name, target_name, "calibration"),
+                    construction=arguments.construction,
+                    side_sizes=side_sizes,
+                    neighbours=_KNN_NEIGHBOURS[metric],
                     cap=cap,
-                ),
-                knn_kl_curve(
-                    layout.dimension,
-                    targets[1],
-                    targets[0],
-                    key=key("kl", "knn", second.name, first.name, "calibration"),
-                    neighbours=KL_NEIGHBOURS,
-                    cap=cap,
-                ),
+                )
+                for origin_count, target_count, origin_name, target_name in directions
             )
+        curve_records[recipe] = records_of_recipe
     sets = _Sets(
         cut_first,
         jnp.zeros(targets[0]),
@@ -1481,6 +1504,25 @@ def _unavailable_row(
     )
 
 
+def _warn_lower_bound(
+    metric: str,
+    subtracted: Array,
+    sigma_value: float | None,
+    curve: CalibrationCurve | None,
+) -> None:
+    """Warn if σ_eff of a kNN row is a lower bound: its value exceeds its curve."""
+    if curve is None or sigma_value is None:
+        return
+    if not bool(curve_lower_bound(metric, subtracted, curve)):
+        return
+    _warn_validity(
+        f"{metric} (knn): the null-subtracted value {float(subtracted):.4g} exceeds"
+        f" the top of its calibration curve, {float(curve.values[-1]):.4g}, so"
+        f" σ_eff = {sigma_value:.4g} is a lower bound, the first shift at which the"
+        " curve reaches its top; the estimator no longer resolves the shift"
+    )
+
+
 def _evaluated_row(
     arguments: CompareArguments,
     common: dict[str, Any],
@@ -1543,6 +1585,8 @@ def _evaluated_row(
         warn_wide_chordal_axes(
             metric, context.whitened.built.whitening, arguments.space
         )
+    with errors.capture_warnings() as bound_records:
+        _warn_lower_bound(metric, subtracted, sigma_value, row.curve)
     if evaluation.half_errors is None:
         uncertainty, method = null_std, UncertaintyMethod.NULL_STD
     else:
@@ -1565,6 +1609,7 @@ def _evaluated_row(
             *context.head,
             *evaluation.records,
             *chordal_records,
+            *bound_records,
             *significance_records,
         ],
     }
@@ -1669,7 +1714,7 @@ def _compare_pair(
                 assert knn is not None
                 sets, plan, half_key = knn.sets, knn.plan, key("knn", "half_samples")
                 head += knn.records
-                extra = {"kl:knn": knn.curve_records}
+                extra = knn.curve_records
             else:
                 assert shared_plan is not None
                 assert whitened.first is not None

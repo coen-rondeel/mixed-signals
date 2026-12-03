@@ -29,6 +29,7 @@ from mixed_signals.sigma.maps import (
     SLICED_METRICS,
     SUBTRACTION_SPACES,
     SubtractionSpace,
+    curve_lower_bound,
     null_subtract,
     r_eff,
     sigma_eff,
@@ -557,13 +558,17 @@ def test_kde_estimator_undoes_the_widening_of_the_kernel(
 
 
 def test_other_estimators_leave_the_maps_as_they_are() -> None:
-    """None, "empirical" and "gaussian" change nothing, and "knn" only the KL map."""
+    """None, "empirical" and "gaussian" change nothing, and "knn" the kNN rows only."""
     value = 0.07
-    for estimator in (None, "empirical", "gaussian", "knn"):
+    for estimator in (None, "empirical", "gaussian"):
         for metric in ("js", "hellinger", "w2", "ks"):
             assert float(sigma_eff(metric, value, estimator=estimator)) == float(
                 sigma_eff(metric, value)
             )
+    for metric in ("w2", "ks"):
+        assert float(sigma_eff(metric, value, estimator="knn")) == float(
+            sigma_eff(metric, value)
+        )
     for estimator in (None, "empirical", "gaussian"):
         assert float(sigma_eff("kl", value, estimator=estimator)) == pytest.approx(
             math.sqrt(2 * value), rel=1e-14
@@ -571,24 +576,31 @@ def test_other_estimators_leave_the_maps_as_they_are() -> None:
 
 
 def test_estimator_arguments_are_checked() -> None:
-    """The kde map needs js or hellinger and a factor; kNN KL needs its curve."""
+    """The kde map needs js or hellinger and a factor; the kNN rows need a curve."""
     with pytest.raises(ValueError, match="hellinger, js only, got 'kl'"):
         sigma_eff("kl", 0.1, estimator="kde", bandwidth=0.3)
     with pytest.raises(ValueError, match="got 'mean_shift'"):
         sigma_eff("mean_shift", 0.1, estimator="kde", bandwidth=0.3)
     with pytest.raises(ValueError, match="'js' with the kde estimator needs its"):
         sigma_eff("js", 0.1, estimator="kde")
-    with pytest.raises(ValueError, match="'kl' with the knn estimator needs its"):
-        sigma_eff("kl", 0.1, estimator="knn")
+    for metric in ("kl", "js", "hellinger"):
+        with pytest.raises(
+            ValueError, match=f"'{metric}' with the knn estimator needs its"
+        ):
+            sigma_eff(metric, 0.1, estimator="knn")
     for shifts, values in (
         (jnp.zeros(3), jnp.zeros(2)),
         (jnp.zeros(1), jnp.zeros(1)),
         (jnp.zeros((2, 2)), jnp.zeros((2, 2))),
     ):
-        with pytest.raises(ValueError, match="calibration curve needs"):
-            sigma_eff(
-                "kl", 0.1, estimator="knn", curve=CalibrationCurve(shifts, values)
-            )
+        for metric in ("kl", "js", "hellinger"):
+            with pytest.raises(ValueError, match="calibration curve needs"):
+                sigma_eff(
+                    metric,
+                    0.1,
+                    estimator="knn",
+                    curve=CalibrationCurve(shifts, values),
+                )
 
 
 CURVE = CalibrationCurve(
@@ -607,6 +619,73 @@ def test_knn_curve_is_interpolated_and_carried_on_beyond_its_end() -> None:
     assert math.isnan(float(sigma_eff("kl", math.nan, estimator="knn", curve=CURVE)))
     flat = CalibrationCurve(CURVE.shifts, jnp.zeros(4))
     assert math.isnan(float(sigma_eff("kl", 0.1, estimator="knn", curve=flat)))
+
+
+@pytest.mark.parametrize("metric", ["js", "hellinger"])
+def test_bounded_knn_curve_interpolates_and_gives_a_lower_bound_above_its_top(
+    metric: str,
+) -> None:
+    """Inside the curve σ_eff interpolates; above it, the first shift at its top."""
+    inside = {0.0: 0.0, 0.4: 1.0, 0.95: 1.5, 1.5: 2.0, 3.0: 3.0}
+    for value, expected in inside.items():
+        mapped = float(sigma_eff(metric, value, estimator="knn", curve=CURVE))
+        assert mapped == pytest.approx(expected, rel=1e-12), value
+        negative = float(sigma_eff(metric, -value, estimator="knn", curve=CURVE))
+        assert negative == pytest.approx(-expected, rel=1e-12), value
+    for value in (3.001, 12.0, 1e9):
+        assert float(sigma_eff(metric, value, estimator="knn", curve=CURVE)) == 3.0
+        assert float(sigma_eff(metric, -value, estimator="knn", curve=CURVE)) == -3.0
+    # * The estimate saturates: the grid shift at which the plateau starts is the bound.
+    plateau = CalibrationCurve(CURVE.shifts, jnp.array([0.0, 0.4, 1.5, 1.5]))
+    assert float(sigma_eff(metric, 2.0, estimator="knn", curve=plateau)) == 2.0
+    assert float(sigma_eff(metric, -2.0, estimator="knn", curve=plateau)) == -2.0
+    assert float(sigma_eff(metric, 0.95, estimator="knn", curve=plateau)) == (
+        pytest.approx(1.5)
+    )
+    assert math.isnan(float(sigma_eff(metric, math.nan, estimator="knn", curve=CURVE)))
+    flat = CalibrationCurve(CURVE.shifts, jnp.zeros(4))
+    assert math.isnan(float(sigma_eff(metric, 0.1, estimator="knn", curve=flat)))
+    undefined = CalibrationCurve(CURVE.shifts, jnp.full(4, jnp.nan))
+    assert math.isnan(float(sigma_eff(metric, 0.1, estimator="knn", curve=undefined)))
+
+
+def test_kl_keeps_its_square_root_continuation_beyond_its_curve() -> None:
+    """KL has no bound: δ_last √(v/v_last) carries on, unlike JS and Hellinger."""
+    kl = float(sigma_eff("kl", 12.0, estimator="knn", curve=CURVE))
+    assert kl == pytest.approx(6.0, rel=1e-12)
+    for metric in ("js", "hellinger"):
+        assert float(sigma_eff(metric, 12.0, estimator="knn", curve=CURVE)) == 3.0
+
+
+def test_the_closed_form_maps_stay_for_the_other_estimators_of_js_and_hellinger() -> (
+    None
+):
+    """Only ``estimator="knn"`` reads a curve; the curve is ignored otherwise."""
+    for metric in ("js", "hellinger"):
+        for estimator in (None, "gaussian"):
+            assert float(
+                sigma_eff(metric, 0.05, estimator=estimator, curve=CURVE)
+            ) == float(sigma_eff(metric, 0.05))
+    value = float(sigma_eff("js", 0.05, estimator="kde", bandwidth=0.2, curve=CURVE))
+    assert value == float(sigma_eff("js", 0.05, estimator="kde", bandwidth=0.2))
+
+
+def test_curve_lower_bound_is_true_for_js_and_hellinger_above_the_top_only() -> None:
+    """The magnitude above the top of the curve, of either sign, for bounded metrics."""
+    values = jnp.array([-5.0, -3.0, -0.2, 0.0, 0.2, 3.0, 3.5, 100.0, math.nan])
+    expected = [True, False, False, False, False, False, True, True, False]
+    for metric in ("js", "hellinger"):
+        found = curve_lower_bound(metric, values, CURVE)
+        assert found.dtype == bool
+        assert found.shape == values.shape
+        assert found.tolist() == expected
+    assert curve_lower_bound("kl", values, CURVE).tolist() == [False] * values.size
+    scalar = curve_lower_bound("js", 4.0, CURVE)
+    assert scalar.shape == ()
+    assert bool(scalar)
+    for top in (0.0, math.nan):
+        flat = CalibrationCurve(CURVE.shifts, jnp.full(4, top))
+        assert not bool(curve_lower_bound("js", 4.0, flat))
 
 
 def test_new_maps_compile_and_map() -> None:
@@ -631,6 +710,13 @@ def test_new_maps_compile_and_map() -> None:
     for index, value in enumerate(values):
         single = float(sigma_eff("kl", value, estimator="knn", curve=CURVE))
         assert float(curve_map[index]) == pytest.approx(single, rel=1e-12)
+    for metric in ("js", "hellinger"):
+        bounded = jax.jit(
+            lambda value, curve, name=metric: sigma_eff(
+                name, value, estimator="knn", curve=curve
+            )
+        )(jnp.array([-12.0, 0.4, 12.0, math.nan]), CURVE)
+        np.testing.assert_allclose(bounded, [-3.0, 1.0, 3.0, math.nan], rtol=1e-12)
     assert sigma_eff("js", jnp.zeros((2, 3))).shape == (2, 3)
 
 

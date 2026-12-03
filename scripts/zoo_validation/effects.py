@@ -1,4 +1,4 @@
-"""Checks of the effect sizes: shifts, width ratios, signs, thresholds, kNN KL."""
+"""Checks of the effect sizes: shifts, width ratios, signs, thresholds, kNN rows."""
 
 import functools
 import math
@@ -11,9 +11,15 @@ from jaxtyping import Array, PRNGKeyArray
 from matplotlib.figure import Figure as MatplotlibFigure
 
 from mixed_signals import zoo
-from mixed_signals.core.samples import weighted_covariance
+from mixed_signals.core.samples import SampleSet, weighted_covariance
 from mixed_signals.core.space import ParamSpace
-from mixed_signals.metrics.divergence import KL_NEIGHBOURS, knn_kl_divergence
+from mixed_signals.engines import compare
+from mixed_signals.metrics.divergence import (
+    HELLINGER_NEIGHBOURS,
+    JS_NEIGHBOURS,
+    KL_NEIGHBOURS,
+    knn_kl_divergence,
+)
 from mixed_signals.metrics.kernel import (
     energy_distance,
     maximum_mean_discrepancy,
@@ -45,10 +51,11 @@ from mixed_signals.metrics.ot.sliced import (
 from mixed_signals.nulls import permutation_null
 from mixed_signals.nulls.plan import Statistic
 from mixed_signals.prng import derive_key
-from mixed_signals.sigma.calibration import knn_kl_curve
+from mixed_signals.sigma.calibration import CalibrationCurve, knn_curve
 from mixed_signals.sigma.maps import (
     SUBTRACTION_SPACES,
     SubtractionSpace,
+    curve_lower_bound,
     null_subtract,
     r_eff,
     sigma_eff,
@@ -56,7 +63,13 @@ from mixed_signals.sigma.maps import (
 from mixed_signals.sigma.thresholds import LOG_R_EFF_THRESHOLD, SIGMA_EFF_THRESHOLD
 from mixed_signals.zoo import closed_forms
 from zoo_validation import figures
-from zoo_validation.common import Builder, compare_on_plan, compare_with_constants
+from zoo_validation.common import (
+    Builder,
+    compare_on_plan,
+    compare_with_constants,
+    finite_measurement,
+    real_space,
+)
 from zoo_validation.report import (
     Case,
     Cell,
@@ -1228,7 +1241,8 @@ def _knn_calibration(context: Context) -> Section:
                 _knn_builder(space), (subsample_key,), plan, first, None, second, None
             )
             subtracted = null_subtract("kl", result.value, result.draws)
-            curve = knn_kl_curve(
+            curve = knn_curve(
+                "kl",
                 KNN_RECOVERY_DIMENSION,
                 KNN_RECOVERY_COUNT,
                 KNN_RECOVERY_COUNT,
@@ -1350,7 +1364,7 @@ def _knn_calibration(context: Context) -> Section:
     setup = (
         "Unit Gaussians, the second set shifted along one axis, with common random"
         " numbers across shifts as"
-        f" {role('func', 'mixed_signals.sigma.calibration.knn_kl_curve')} draws"
+        f" {role('func', 'mixed_signals.sigma.calibration.knn_curve')} draws"
         " them. The estimate is"
         f" {role('func', 'mixed_signals.metrics.divergence.knn_kl_divergence')}"
         f" with k = {KL_NEIGHBOURS}, averaged over both directions, and its null"
@@ -1364,6 +1378,549 @@ def _knn_calibration(context: Context) -> Section:
         " standard errors of the paired differences."
     )
     return Section(setup, (ratio_table, figure, recovery_table), tuple(claims))
+
+
+# * Check knn-bounded-calibration.
+
+BOUNDED_LABEL = "knn-bounded-calibration"
+BOUNDED_DIMENSIONS = (4, 11, 16)
+BOUNDED_SHIFTS = (1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0)
+"""Shifts of the check: below, inside and above the curves, whose grid ends at 6σ.
+
+Every row runs its own curve, 64 evaluations of the JS and of the Hellinger
+estimator, so a denser grid does not fit the run time of the full build.
+"""
+SPLIT_HALF_SHIFTS = (2.0, 6.0)
+"""Shifts of the split-half case."""
+CLAIM_SHIFTS = (2.0, 3.0, 4.0, 5.0, 6.0)
+"""Shifts of the recovery claim: from 2σ to the top of the grid of the curves."""
+KL_SHIFTS_SHOWN = (1.0, 2.0, 3.0, 4.0, 5.0, 6.0)
+"""Shifts of the KL information: up to 6σ, past the 4σ at which the KL grid ends."""
+BOUNDED_COUNT = 1_000
+BOUNDED_REPLICATES = 4
+BOUNDED_DRAWS = 20
+CONTRAST_DIMENSIONS = (11, 16)
+"""Dimensions of the contrast with the zero baseline, where the JS bias is largest."""
+CONTRAST_SHIFTS = (4.0, 5.0, 6.0)
+"""Shifts of the contrast: where the pool of a row holds two separated clouds."""
+CONTRAST_CLAIM_SHIFT = 5.0
+"""Shift of the claim of the contrast: below the 6σ at which the curves end."""
+BOUNDED_RANKS = {
+    "js": JS_NEIGHBOURS,
+    "hellinger": HELLINGER_NEIGHBOURS,
+    "kl": KL_NEIGHBOURS,
+}
+BOUNDED_TOLERANCE = 0.10
+BOUNDED_ERRORS = 2.0
+"""Standard errors that the mean σ_eff over the shift may add to its tolerance."""
+SPLIT_HALF_DIMENSION = 11
+BOUNDED_NAMES = ("first", "second")
+BOUNDED_RECIPES = ["js:knn", "hellinger:knn", "kl:knn"]
+BOUNDED_NAMES_OF = {"js": "JS", "hellinger": "Hellinger"}
+BOUNDED_METRICS = tuple(BOUNDED_NAMES_OF)
+
+
+class _BoundedOutcome(NamedTuple):
+    """The effect size of one kNN row of one replicate, by each map."""
+
+    calibrated: float
+    """σ_eff that the row reports, from its run-time calibration curve."""
+    closed_form: float
+    """σ_eff of the closed-form map on the same null-subtracted value."""
+    lower_bound: bool
+    """Whether the row warns that σ_eff is a lower bound."""
+    split_curve: float | None
+    """σ_eff of a KL curve with the split baseline, for the forward KL row only."""
+    zero_curve: float | None = None
+    """σ_eff of a JS or Hellinger curve with the zero baseline, in the contrast."""
+    zero_lower_bound: bool = False
+    """Whether that σ_eff is a lower bound by the rule of ``curve_lower_bound``."""
+
+
+type _BoundedCases = dict[tuple[int, float], dict[str, list[_BoundedOutcome]]]
+"""Outcomes of each metric by dimension and shift, one per replicate."""
+
+
+def _is_lower_bound(row: Mapping[str, object]) -> bool:
+    """Return whether a row carries the warning that its σ_eff is a lower bound."""
+    warnings_of_row = row["warnings"]
+    assert isinstance(warnings_of_row, list)
+    return any(
+        warning["category"] == "ValidityWarning" and "lower bound" in warning["message"]
+        for warning in warnings_of_row
+    )
+
+
+def _own_curve(
+    compare_key: PRNGKeyArray,
+    problem: int,
+    metric: str,
+    dimension: int,
+    count: int,
+    baseline: str,
+) -> CalibrationCurve:
+    """Return the curve of a row on its own key path, with another baseline.
+
+    Only the baseline differs from the curve that ``compare`` measured.
+    """
+    return knn_curve(
+        metric,
+        dimension,
+        count,
+        count,
+        key=derive_key(
+            compare_key,
+            "compare",
+            problem,
+            *BOUNDED_NAMES,
+            metric,
+            "knn",
+            *BOUNDED_NAMES,
+            "calibration",
+        ),
+        neighbours=BOUNDED_RANKS[metric],
+        baseline=baseline,
+    )
+
+
+def _bounded_outcomes(
+    context: Context,
+    dimension: int,
+    shift: float,
+    *,
+    replicates: int,
+    draws: int,
+    count: int,
+    split_half: bool,
+    recipes: Sequence[str] = BOUNDED_RECIPES,
+    contrast: bool = False,
+) -> dict[str, list[_BoundedOutcome]]:
+    """Run ``compare`` on shifted unit Gaussians and read the kNN rows.
+
+    The replicates are the problems of one call. The second set is the first
+    shifted by ``shift`` along a random unit direction per replicate. With
+    ``contrast``, each JS and Hellinger row is also inverted with a curve of
+    the zero baseline.
+    """
+    mode = "split-half" if split_half else "pooled"
+    set_key = context.key(BOUNDED_LABEL, "sets", dimension, f"{shift:g}")
+    first = jax.random.normal(
+        derive_key(set_key, "first"), (replicates, count, dimension)
+    )
+    second = jax.random.normal(
+        derive_key(set_key, "second"), (replicates, count, dimension)
+    )
+    direction = jax.random.normal(
+        derive_key(set_key, "direction"), (replicates, dimension)
+    )
+    direction = direction / jnp.linalg.norm(direction, axis=1, keepdims=True)
+    samples = SampleSet(
+        jnp.stack([first, second + shift * direction[:, None, :]], axis=1)
+    )
+    compare_key = context.key(BOUNDED_LABEL, "compare", mode, dimension, f"{shift:g}")
+    result = compare(
+        samples,
+        BOUNDED_NAMES,
+        real_space(dimension),
+        key=compare_key,
+        reference=BOUNDED_NAMES[0] if split_half else None,
+        null="split_half" if split_half else "permutation",
+        draws=draws,
+        metrics=recipes,
+    )
+    outcomes: dict[str, list[_BoundedOutcome]] = {"js": [], "hellinger": [], "kl": []}
+    for row in result.table.to_dicts():
+        metric = row["metric"]
+        if tuple(row["pair"]) != BOUNDED_NAMES:
+            continue
+        subtracted = null_subtract(metric, row["value"], jnp.asarray(row["null_draws"]))
+        split_curve = zero_curve = None
+        zero_bound = False
+        if metric == "kl" and not split_half and shift in KL_SHIFTS_SHOWN:
+            curve = _own_curve(
+                compare_key, row["problem"], metric, dimension, count, "split"
+            )
+            split_curve = float(
+                sigma_eff("kl", subtracted, estimator="knn", curve=curve)
+            )
+        if metric != "kl" and contrast:
+            curve = _own_curve(
+                compare_key, row["problem"], metric, dimension, count, "zero"
+            )
+            zero_curve = float(
+                sigma_eff(metric, subtracted, estimator="knn", curve=curve)
+            )
+            zero_bound = bool(curve_lower_bound(metric, subtracted, curve))
+        outcomes[metric].append(
+            _BoundedOutcome(
+                row["sigma_eff"],
+                float(sigma_eff(metric, subtracted)),
+                _is_lower_bound(row),
+                split_curve,
+                zero_curve,
+                zero_bound,
+            )
+        )
+    return outcomes
+
+
+def _ratios(
+    entries: Sequence[_BoundedOutcome], field: str, shift: float
+) -> list[float]:
+    """Return a field of every replicate over the true shift."""
+    return [getattr(entry, field) / shift for entry in entries]
+
+
+def _bound_share(entries: Sequence[_BoundedOutcome], field: str = "lower_bound") -> str:
+    """Return how many rows of a case are lower bounds, out of how many."""
+    return f"{sum(getattr(entry, field) for entry in entries)}/{len(entries)}"
+
+
+def _ratio_row(
+    cases: _BoundedCases,
+    metric: str,
+    dimension: int,
+    shifts: Sequence[float],
+    field: str,
+) -> list[Cell]:
+    """Return the mean σ_eff over the shift at each shift; ``None`` if all are NaN."""
+    return [
+        finite_measurement(
+            jnp.asarray(_ratios(cases[(dimension, shift)][metric], field, shift))
+        )
+        for shift in shifts
+    ]
+
+
+def _bounded_table(
+    cases: _BoundedCases,
+    metric: str,
+    name: str,
+    dimensions: Sequence[int],
+    shifts: Sequence[float],
+    *,
+    where: str = "",
+) -> Table:
+    """Tabulate σ_eff over the shift of a JS or Hellinger row, by each map."""
+    rows: list[list[Cell]] = []
+    for dimension in dimensions:
+        rows.append(
+            [
+                dimension,
+                "calibrated",
+                *_ratio_row(cases, metric, dimension, shifts, "calibrated"),
+            ]
+        )
+        rows.append(
+            [
+                dimension,
+                "closed form",
+                *_ratio_row(cases, metric, dimension, shifts, "closed_form"),
+            ]
+        )
+        rows.append(
+            [
+                dimension,
+                "lower bounds",
+                *[_bound_share(cases[(dimension, shift)][metric]) for shift in shifts],
+            ]
+        )
+    return Table.of(
+        f"σ_eff of the kNN {name} rows over the true shift{where}, from the"
+        " calibration curve and from the closed-form map on the same"
+        " null-subtracted values, and the share of rows whose σ_eff is a lower"
+        " bound.",
+        ("D", "Map", *[f"Shift {shift:g}" for shift in shifts]),
+        rows,
+    )
+
+
+def _contrast_table(
+    cases: _BoundedCases, dimensions: Sequence[int], shifts: Sequence[float]
+) -> Table:
+    """Tabulate σ_eff over the shift for the matched split and the zero baseline."""
+    rows: list[list[Cell]] = []
+    for metric, name in BOUNDED_NAMES_OF.items():
+        for dimension in dimensions:
+            rows.append(
+                [
+                    name,
+                    dimension,
+                    "split baseline",
+                    *_ratio_row(cases, metric, dimension, shifts, "calibrated"),
+                ]
+            )
+            rows.append(
+                [
+                    name,
+                    dimension,
+                    "zero baseline",
+                    *_ratio_row(cases, metric, dimension, shifts, "zero_curve"),
+                ]
+            )
+            rows.append(
+                [
+                    name,
+                    dimension,
+                    "zero baseline, lower bounds",
+                    *[
+                        _bound_share(
+                            cases[(dimension, shift)][metric], "zero_lower_bound"
+                        )
+                        for shift in shifts
+                    ],
+                ]
+            )
+    return Table.of(
+        "σ_eff of the kNN JS and Hellinger rows over the true shift with the curve"
+        " of the matched split and with a curve that subtracts the estimate at zero"
+        " shift, on the same null-subtracted values and the key path of the row's"
+        " own curve, and the share of rows whose σ_eff is then a lower bound.",
+        ("Metric", "D", "Map", *[f"Shift {shift:g}" for shift in shifts]),
+        rows,
+    )
+
+
+def _zero_baseline_claim(
+    cases: _BoundedCases, dimensions: Sequence[int], shift: float
+) -> Claim:
+    """State that a zero baseline gives JS lower bounds above the true shift."""
+    counts, consistent = [], True
+    for dimension in dimensions:
+        rows = cases[(dimension, shift)]["js"]
+        above = sum(
+            entry.zero_lower_bound and (entry.zero_curve or 0.0) > shift * (1 + 1e-12)
+            for entry in rows
+        )
+        counts.append(f"D = {dimension}: {above} of {len(rows)}")
+        consistent &= 2 * above >= len(rows)
+    return claim_true(
+        "With a zero baseline, lower bounds of the kNN JS rows exceed the true shift"
+        f" of {shift:g}σ, which the matched split removes.",
+        f"at least half of the rows of {shift:g}σ at each dimension",
+        "; ".join(counts),
+        consistent,
+        full_only=True,
+    )
+
+
+def _kl_information_table(
+    cases: _BoundedCases, dimensions: Sequence[int], shifts: Sequence[float]
+) -> Table:
+    """Tabulate σ_eff over the shift of the forward kNN KL row, by three maps."""
+    rows: list[list[Cell]] = []
+    for dimension in dimensions:
+        for name, field in (
+            ("zero baseline", "calibrated"),
+            ("split baseline", "split_curve"),
+            ("√(2 KL)", "closed_form"),
+        ):
+            rows.append(
+                [dimension, name, *_ratio_row(cases, "kl", dimension, shifts, field)]
+            )
+    return Table.of(
+        "σ_eff of the forward kNN KL row over the true shift, from the curve of"
+        " the row, which subtracts the estimate at zero shift, from a curve that"
+        " subtracts the matched split, and from √(2 KL), all on the same"
+        " null-subtracted values.",
+        ("D", "Map", *[f"Shift {shift:g}" for shift in shifts]),
+        rows,
+    )
+
+
+def _within_ratio_claim(
+    statement: str, entries: Sequence[tuple[str, Measurement | None]]
+) -> Claim:
+    """State that each mean σ_eff over the shift is within a tolerance of one."""
+    consistent, worst_text, worst_margin = True, "no case", -math.inf
+    for label, measurement in entries:
+        if measurement is None or not math.isfinite(measurement.value):
+            consistent, deviation, allowance = False, math.nan, 0.0
+            margin = math.inf
+        else:
+            deviation = measurement.value - 1.0
+            allowance = BOUNDED_TOLERANCE + BOUNDED_ERRORS * (measurement.error or 0.0)
+            margin = abs(deviation) - allowance
+            consistent &= margin <= 0
+        if margin > worst_margin:
+            worst_margin = margin
+            worst_text = f"{label}: {deviation:+.3g} against ±{allowance:.2g}"
+    return claim_true(
+        statement,
+        f"within {BOUNDED_TOLERANCE:.0%} of one plus"
+        f" {BOUNDED_ERRORS:g} standard errors",
+        f"worst of {len(entries)}: {worst_text}",
+        consistent,
+        full_only=True,
+    )
+
+
+def _bounded_claims(
+    cases: _BoundedCases,
+    dimensions: Sequence[int],
+    shifts: Sequence[float],
+    *,
+    where: str,
+) -> list[Claim]:
+    """Return the recovery, lower-bound and NaN claims of the JS and Hellinger rows."""
+    claims: list[Claim] = []
+    claimed = [shift for shift in shifts if shift in CLAIM_SHIFTS]
+    for metric in BOUNDED_METRICS:
+        claims.append(
+            _within_ratio_claim(
+                f"The calibrated σ_eff of the kNN {BOUNDED_NAMES_OF[metric]} rows"
+                f" recovers the shift from 2σ to 6σ{where}.",
+                [
+                    (
+                        f"D = {dimension}, shift {shift:g}",
+                        finite_measurement(
+                            jnp.asarray(
+                                _ratios(
+                                    cases[(dimension, shift)][metric],
+                                    "calibrated",
+                                    shift,
+                                )
+                            )
+                        ),
+                    )
+                    for dimension in dimensions
+                    for shift in claimed
+                ],
+            )
+        )
+    bounds = [
+        (entry.calibrated / shift, metric, dimension, shift)
+        for (dimension, shift), by_metric in cases.items()
+        for metric in BOUNDED_METRICS
+        for entry in by_metric[metric]
+        if entry.lower_bound
+    ]
+    largest = max(bounds, default=None)
+    claims.append(
+        claim_true(
+            f"No lower bound of a kNN JS or Hellinger row exceeds its shift{where}.",
+            "every lower bound at most its true shift",
+            f"{len(bounds)} lower bounds, none to check"
+            if largest is None
+            else f"{len(bounds)} lower bounds, the largest {largest[0]:.3g} times its"
+            f" shift ({largest[1]}, D = {largest[2]}, shift {largest[3]:g})",
+            largest is None or largest[0] <= 1.0 + 1e-12,
+            full_only=True,
+        )
+    )
+    rows = [
+        entry.calibrated
+        for by_metric in cases.values()
+        for metric in BOUNDED_METRICS
+        for entry in by_metric[metric]
+    ]
+    not_a_number = sum(math.isnan(value) for value in rows)
+    claims.append(
+        claim_true(
+            f"No kNN JS or Hellinger row is NaN{where}.",
+            "no row is NaN",
+            f"{not_a_number} of {len(rows)} rows are NaN",
+            not_a_number == 0,
+            full_only=True,
+        )
+    )
+    return claims
+
+
+def _knn_bounded_calibration(context: Context) -> Section:
+    dimensions = BOUNDED_DIMENSIONS if not context.quick else (4,)
+    shifts = BOUNDED_SHIFTS if not context.quick else (2.0, 8.0)
+    half_shifts = SPLIT_HALF_SHIFTS if not context.quick else (2.0,)
+    replicates = context.count(BOUNDED_REPLICATES, 2)
+    draws = context.count(BOUNDED_DRAWS, 9)
+    count = context.count(BOUNDED_COUNT, 200)
+    split_half_dimension = context.count(SPLIT_HALF_DIMENSION, 4)
+    contrast_dimensions = CONTRAST_DIMENSIONS if not context.quick else (4,)
+    contrast_shifts = CONTRAST_SHIFTS if not context.quick else (2.0,)
+    contrast_claim_shift = CONTRAST_CLAIM_SHIFT if not context.quick else 2.0
+    cases: _BoundedCases = {}
+    for dimension in dimensions:
+        for shift in shifts:
+            cases[(dimension, shift)] = _bounded_outcomes(
+                context,
+                dimension,
+                shift,
+                replicates=replicates,
+                draws=draws,
+                count=count,
+                split_half=False,
+                contrast=dimension in contrast_dimensions and shift in contrast_shifts,
+            )
+    split_half_cases: _BoundedCases = {
+        (split_half_dimension, shift): _bounded_outcomes(
+            context,
+            split_half_dimension,
+            shift,
+            replicates=replicates,
+            draws=draws,
+            count=count,
+            split_half=True,
+            recipes=BOUNDED_RECIPES[:2],
+        )
+        for shift in half_shifts
+    }
+    half_text = f" with the split-half null in mode A at D = {split_half_dimension}"
+    blocks: list[str | Table | Figure] = []
+    for metric, name in BOUNDED_NAMES_OF.items():
+        blocks.append(_bounded_table(cases, metric, name, dimensions, shifts))
+        blocks.append(
+            _bounded_table(
+                split_half_cases,
+                metric,
+                name,
+                [split_half_dimension],
+                half_shifts,
+                where=half_text,
+            )
+        )
+    blocks.append(_contrast_table(cases, contrast_dimensions, contrast_shifts))
+    shown = [shift for shift in shifts if shift in KL_SHIFTS_SHOWN]
+    blocks.append(_kl_information_table(cases, dimensions, shown))
+    claims = _bounded_claims(cases, dimensions, shifts, where="")
+    claims.append(
+        _zero_baseline_claim(cases, contrast_dimensions, contrast_claim_shift)
+    )
+    claims += _bounded_claims(
+        split_half_cases,
+        [split_half_dimension],
+        half_shifts,
+        where=half_text,
+    )
+    curve_role = role("func", "mixed_signals.sigma.calibration.knn_curve")
+    setup = (
+        f"Unit Gaussians N(0, I) of D dimensions, {grouped(count)} samples per set,"
+        " the second set shifted by δ along a random unit direction per replicate,"
+        f" through {role('func', 'mixed_signals.engines.compare.compare')} with the"
+        " recipes js:knn, hellinger:knn and kl:knn, a pooled whitening (mode B)"
+        f" and a permutation null of {draws} draws; {replicates} replicates per"
+        " case. Each JS and Hellinger row inverts the curve of"
+        f" {curve_role}, which subtracts at each shift the estimate of one random"
+        " split of that shift's own pooled pair, the same split at every shift."
+        " The closed-form map is the JS quadrature or the Hellinger map of two"
+        " unit Gaussians, applied to the same null-subtracted value, and a row"
+        " counts as a lower bound where its warning says so. The split-half case"
+        f" runs mode A with the reference whitening at D = {split_half_dimension}:"
+        " its curve splits the first set alone. For D = 11 and 16 at 4σ, 5σ and"
+        " 6σ, each JS and Hellinger row is also inverted with a curve that"
+        " subtracts the estimate at zero shift, on the same null-subtracted value"
+        " and the key path of the row's own curve, so that only the baseline"
+        " differs. The KL tables give the forward row up to 6σ and inform whether"
+        " the KL curve should take the split baseline too; no claim reads them."
+        " A claim tests that the mean σ_eff over the shift of the JS and Hellinger"
+        f" rows lies within {BOUNDED_TOLERANCE:.0%} of one plus"
+        f" {BOUNDED_ERRORS:g} standard errors from 2σ to 6σ, that no lower bound"
+        " exceeds the true shift and that no row is NaN. A last claim tests the"
+        " contrast: with the zero baseline, at least half of the JS rows of"
+        f" {CONTRAST_CLAIM_SHIFT:g}σ are lower bounds above their shift at each"
+        " dimension. Hellinger has no such claim, because its rows recover the"
+        " shift with either baseline."
+    )
+    return Section(setup, tuple(blocks), tuple(claims))
 
 
 CHECKS: tuple[Check, ...] = (
@@ -1422,9 +1979,24 @@ CHECKS: tuple[Check, ...] = (
         title="Calibration of the kNN KL map",
         session="12a",
         supports=(
-            role("func", "mixed_signals.sigma.calibration.knn_kl_curve", short=False),
+            role("func", "mixed_signals.sigma.calibration.knn_curve", short=False),
             role("data", "mixed_signals.sigma.calibration.KNN_KL_SHIFTS", short=False),
         ),
         run=_knn_calibration,
+    ),
+    Check(
+        label=BOUNDED_LABEL,
+        title="Calibration of the kNN JS and Hellinger maps",
+        session="19c",
+        supports=(
+            role("func", "mixed_signals.sigma.calibration.knn_curve", short=False),
+            role(
+                "data",
+                "mixed_signals.sigma.calibration.KNN_BOUNDED_SHIFTS",
+                short=False,
+            ),
+            role("func", "mixed_signals.sigma.maps.curve_lower_bound", short=False),
+        ),
+        run=_knn_bounded_calibration,
     ),
 )

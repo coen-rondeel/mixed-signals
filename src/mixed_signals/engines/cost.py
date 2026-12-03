@@ -93,15 +93,19 @@ Constants
     :func:`~mixed_signals.metrics.ot.sliced.sliced_directions` returns for
     :data:`~mixed_signals.metrics.ot.sliced.SLICED_SINKHORN_DIRECTIONS` in that
     space, ⌈20/n⌉ · n for n = E + 2C + 3S coordinates. The calibration curve of
-    the kNN KL map costs (len(KNN_KL_SHIFTS) + 1) · KNN_KL_REPLICATES
-    evaluations of ``knn_kl`` at the counts of its direction, once per
-    direction.
+    a kNN row costs evaluations of its estimator at the counts of the row. A KL
+    curve takes (len(KNN_KL_SHIFTS) + 1) · KNN_REPLICATES, once per direction. A
+    JS or Hellinger curve takes, under the permutation null, one evaluation of
+    the pair and one of its split at each shift, 2 · len(KNN_BOUNDED_SHIFTS) ·
+    KNN_REPLICATES, and under the split-half null, which splits the reference
+    once per replicate, (len(KNN_BOUNDED_SHIFTS) + 1) · KNN_REPLICATES.
 Comparisons
     A group is one statistic of one pair in one problem. A comparison runs the
     observed evaluation and ``draws`` null draws of each selected statistic,
     ``half_samples`` more at half size with the bootstrap, ``sinkhorn`` once
     per ε factor, and per comparison the median bandwidth (for ``mmd`` and
-    ``sinkhorn``), the ε of the sliced Sinkhorn divergence and the KL curves.
+    ``sinkhorn``), the ε of the sliced Sinkhorn divergence and the calibration
+    curves of the kNN rows.
     A statistic that serves several recipes counts once. The samples n are
     the larger of the two counts of the pair, an upper bound for sets of
     different sizes, and for the kNN rows the smaller of the positive counts
@@ -198,7 +202,11 @@ from mixed_signals.metrics.ot.sliced import (
 )
 from mixed_signals.nulls.plan import Construction
 from mixed_signals.nulls.surrogates import surrogate_size
-from mixed_signals.sigma.calibration import KNN_KL_REPLICATES, KNN_KL_SHIFTS
+from mixed_signals.sigma.calibration import (
+    KNN_BOUNDED_SHIFTS,
+    KNN_KL_SHIFTS,
+    KNN_REPLICATES,
+)
 from mixed_signals.sigma.thresholds import SIGNIFICANCE_LEVEL, THRESHOLDS
 from mixed_signals.sigma.uncertainty import HALF_SAMPLE_PAIRS
 from mixed_signals.transforms.base import Transform
@@ -801,14 +809,35 @@ def _compare_groups(
         positive = min(
             _positive_count(first, problem), _positive_count(second, problem)
         )
-        groups.extend(_knn_groups(selected["knn"], positive, arguments.draws, halves))
+        groups.extend(
+            _knn_groups(
+                selected["knn"],
+                positive,
+                arguments.draws,
+                halves,
+                arguments.construction,
+            )
+        )
     return groups
 
 
+def _calibration_evaluations(metric: str, construction: Construction) -> int:
+    """Return the evaluations of the estimator that one calibration curve takes."""
+    if metric == "kl":
+        return (len(KNN_KL_SHIFTS) + 1) * KNN_REPLICATES
+    if construction is Construction.SPLIT_HALF:
+        return (len(KNN_BOUNDED_SHIFTS) + 1) * KNN_REPLICATES
+    return 2 * len(KNN_BOUNDED_SHIFTS) * KNN_REPLICATES
+
+
 def _knn_groups(
-    recipes: tuple[str, ...], samples: int, draws: int, halves: int
+    recipes: tuple[str, ...],
+    samples: int,
+    draws: int,
+    halves: int,
+    construction: Construction,
 ) -> list[_Group]:
-    """Return the kNN statistics: two KL directions, JS, Hellinger and the KL curves."""
+    """Return the kNN statistics: the KL, JS and Hellinger rows and their curves."""
     groups = []
     for recipe in recipes:
         metric = RECIPES[recipe].metric
@@ -826,20 +855,18 @@ def _knn_groups(
                 halves,
             )
         )
-        if metric == "kl":
-            curve = (len(KNN_KL_SHIFTS) + 1) * KNN_KL_REPLICATES
-            groups.append(
-                _Group(
-                    "kl_calibration",
-                    "knn",
-                    "knn_kl",
-                    1.0,
-                    2,
-                    samples,
-                    samples,
-                    curve - 1,
-                )
+        groups.append(
+            _Group(
+                f"{metric}_calibration",
+                "knn",
+                f"knn_{metric}",
+                1.0,
+                runs,
+                samples,
+                samples,
+                _calibration_evaluations(metric, construction) - 1,
             )
+        )
     return groups
 
 
