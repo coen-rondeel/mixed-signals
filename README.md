@@ -1,5 +1,13 @@
 # mixed-signals
 
+> [!CAUTION]
+> While the design, architecture, and methodology were chosen by the authors,
+> Anthropic's Claude Code was heavily involved (some parts more than others) in the
+> implementation and testing of this library. Because the code has not yet undergone a
+> complete human audit (partially (~70%) reviewed as of 2026-12-03), this library
+> should be treated as experimental. Please do not rely on it for published research
+> or production workflows.
+
 mixed signals checks the quality of single posteriors and compares posteriors
 from different analyses of the same data. Every number it reports comes with a
 finite-sample null, an effect size (σ_eff, or r_eff for a difference in width
