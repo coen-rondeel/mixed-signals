@@ -338,6 +338,10 @@ How to tell that the review does its job:
 - Bibliography: the software entry `katz2026eryn` names the eryn branch `feat-jaxpriors` at commit `aae1549` (F-041). Replace it by the released version when eryn releases the branch.
 - A `compare` run with the Sinkhorn divergence on two sets of 4 000 samples took 11 minutes; propose such runs first.
 
+**Pointers from the side check of 2026-12-04** (the basis of the default threshold, at the developers' request; evidence in `scripts/review/R03/sources/` of the workspace)
+- R8: the design and the docstring of the marginal metrics call nats "the unit of the bilby validation study"; the arXiv version of that study and GWTC-2 state bits (F-052). Read the published version and propose the wording.
+- R13: the basis of `SIGMA_EFF_THRESHOLD` was checked. GWTC-2, Appendix A (arXiv:2010.14527v3, page 35 and Eq. A4b) reads: "We use a threshold of 0.007 bit to deem the differences significant, which for a Gaussian corresponds to a 20% shift in the mean, measured in units of one standard deviation." It applies the threshold to one-dimensional marginals of the mass ratio and the effective inspiral spin. By a quadrature outside the package (`js_of_a_shift.py`), a shift of 0.2σ between unit Gaussians has 0.007178 bit, 0.007 bit is a shift of 0.1975σ, and the width ratio of the same divergence is 1.1529 (ln = 0.1423), as the docstring of `sigma/thresholds.py` states. Cohen (1988) was not opened; R13 asks the developers for the passage that sets d = 0.2 as a small effect (Section 2.2.3 by the reviewer's memory).
+
 **Pointers from the rerun of `effect-recovery`** (details in `review/sessions/R01-effect-recovery.md`)
 - R8: W1 reads low in two independent builds and at both sample sizes, by about 1.7 to 3.5 in units of 1/(N × shift); the page names it at the shift 0.2 only. Read the W1 map and its subtraction in squares against these numbers.
 - R8: KS reads 5.7% and 6.4% high at the shift 0.5, at the edge of the 6% tolerance of its claim, which passes on its standard-error part, and 12% to 15% high at 0.2. The JS and Hellinger rows from kernel estimates read 4% to 6% low at 0.2.
