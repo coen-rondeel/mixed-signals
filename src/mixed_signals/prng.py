@@ -20,9 +20,12 @@ the functions it calls.
 JAX combines the counter-based Threefry generator (Salmon et al. 2011) with a
 functional, splittable key model (Claessen and Pałka 2013), in which split and
 folded keys give independent streams. Root keys always use Threefry-2x32,
-whatever the process default. For a fixed key, the values that JAX samplers
-return may change between JAX releases, so result provenance records the JAX
-version next to the key.
+whatever the process default. Derive every key with :func:`derive_key`: in JAX's
+default mode ``jax.random.split(key, n)[i]`` equals ``jax.random.fold_in(key, i)``,
+so a parent key must not be both split and folded. For a fixed key, the values
+that JAX samplers return may change between JAX releases and with JAX's setting
+``jax_threefry_partitionable``, which the package leaves at its default; result
+provenance records the JAX version next to the key.
 
 References:
     :cite:t:`salmon2011parallel`; :cite:t:`claessen2013splittable`;

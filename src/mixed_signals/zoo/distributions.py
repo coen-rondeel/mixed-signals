@@ -452,10 +452,14 @@ class WrappedGaussian(ZooDistribution):
 
     The circle coordinate is reduced to [lower, lower + P) after drawing, so
     on that axis alone the distribution is the wrapped normal of Mardia and
-    Jupp (2000). The density sums the unwrapped density over windings k P,
-    for every k whose term matters: the sum reaches 12 standard deviations of
-    the circle coordinate beyond the circle, where a term is below e^(−72) of
-    the largest.
+    Jupp (2000). The density sums the unwrapped density over windings k P for
+    k from −W to W, with W = ⌈12σ/P⌉ + 1 and σ the standard deviation of the
+    circle coordinate. For a mean and points on the circle the sum reaches 12
+    standard deviations beyond the circle, where a term is below e^(−72) of
+    the largest, and a point within one period of the circle has the density
+    of its image on it. The sum does not follow a mean that lies off the
+    circle: reduce the mean onto [lower, lower + P) first, as the zoo cases
+    do. Draws are exact for any mean.
 
     Args:
         mean: Mean of the unwrapped normal, shaped (D,).

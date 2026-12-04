@@ -283,7 +283,8 @@ def pooled_resolution(runs: ResolutionRuns) -> Measurement:
 
     The null width is the root of the mean null variance over the replicates,
     because every replicate draws the same null again, and the error is the
-    leave-one-out error over the replicates.
+    leave-one-out error over the replicates. Replicates whose signal or null
+    variance is not finite are left out.
     """
     signals, variances = _finite_runs(runs)
 
@@ -299,7 +300,8 @@ def resolution_ratio(runs: ResolutionRuns, reference: ResolutionRuns) -> Measure
     """Return the resolution of ``runs`` over that of ``reference``, paired.
 
     Both come from the same replicates, so the leave-one-out error keeps the
-    pairing. The ratio is that of the two pooled resolutions.
+    pairing. The ratio is that of the two pooled resolutions. Replicates whose
+    signal or null variance is not finite are left out.
     """
     signals, variances, reference_signals, reference_variances = _finite_runs(
         runs, reference

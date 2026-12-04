@@ -26,9 +26,11 @@ The implementation is split into twenty focused sessions, numbered 0 to 19. They
 | 16 | Pipeline and CLI | F | 14 | Done (2026-11-21) |
 | 17 | Reports | F | 14 | Done (2026-11-22) |
 | 18 | GW subpackage | F | 7 | Done (2026-11-23) |
-| 19 | Release readiness | G | all | In progress: 19a |
+| 19 | Release readiness | G | all | In progress: 19a and 19b done, 19c in part; the correctness review of `REVIEW.md` runs before the rest |
 
 The critical path runs through sessions 0, 1, 2, 3 or 6, 8, 12, 14, 16 and 19. Session 8 needs both 3 and 6, so either one can delay it.
+
+A correctness review of the mathematics and statistics runs before parts 19c to 19f of session 19. `REVIEW.md` holds its protocol, sessions and status, and `review/` its record.
 
 ## How every session runs
 

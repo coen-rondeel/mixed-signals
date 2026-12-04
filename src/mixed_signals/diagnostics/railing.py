@@ -24,7 +24,7 @@ Spheres and circles
 
 References:
     :cite:t:`jones1993simple`; :cite:t:`jones1996simple`;
-    :cite:t:`silverman1986density`; :cite:t:`estelles2023peconfigurator`.
+    :cite:t:`silverman1986density`; :cite:t:`estelles2026peconfigurator`.
 """
 
 import math

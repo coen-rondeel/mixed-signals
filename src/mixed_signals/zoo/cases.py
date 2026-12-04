@@ -918,7 +918,9 @@ def wrapped_gaussians(
 
     Args:
         shift: Shift of the circular mean, in units of σ; the true σ_eff of
-            the circle marginal.
+            the circle marginal while the shift stays below half a period. A
+            larger shift reaches the centre the shorter way round, and the
+            reference rows carry that arc.
         width: Standard deviation σ of the unwrapped circle coordinate.
         param_count: Number of parameters D.
         correlation: Correlation between the circle and the second parameter
@@ -1032,7 +1034,9 @@ def von_mises_fisher(
     identical in both.
 
     Args:
-        shift: Angle of the rotation, in units of the width.
+        shift: Angle of the rotation, in units of the width. The row
+            ``angular_shift`` carries the angle between the two centres, which
+            equals the rotation up to π.
         width: Angular width 1/√κ, in radians, positive.
         colatitude: Colatitude of the reference centre in [0, π]; one width
             from the pole when not given.

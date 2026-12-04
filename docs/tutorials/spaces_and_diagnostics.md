@@ -246,7 +246,7 @@ the estimate follows that closed form within a few hundredths; three widths insi
 density at the bound is tiny and the estimate less precise, here a few thousandths
 against 0.011, but far below the threshold either way. The row flags
 above 0.02, the edge-to-peak ratio at which the LVK tool pe-configurator reports
-railing {cite:p}`estelles2023peconfigurator`, which a peak within about 2.8 widths of
+railing {cite:p}`estelles2026peconfigurator`, which a peak within about 2.8 widths of
 the bound reaches. No paper defines a standard railing diagnostic, so the package
 documents its own choice on the validation page.
 

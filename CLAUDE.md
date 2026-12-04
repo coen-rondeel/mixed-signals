@@ -8,6 +8,8 @@ A JAX package that checks the quality of single posteriors and compares posterio
 
 `ROADMAP.md` splits the implementation into sessions 0 to 19 and tracks their status. Take the next open session, follow its brief and the routine at the top of the file, and update the status table when done.
 
+`REVIEW.md` holds the protocol and status of the correctness review of the mathematics and statistics (sessions R0 to R22), with its record in `review/`. A review session starts there.
+
 - Items marked **Proposed** or **Open** are not agreed yet. Say so when work depends on one, and ask before treating it as settled.
 - When a decision changes, update `DESIGN.md` in the same change.
 - When a choice is settled neither here nor in `DESIGN.md`, ask the developers before picking one.

@@ -58,8 +58,8 @@ Checks
 References:
     :cite:t:`kish1965survey`; :cite:t:`ieee2019ieee`;
     :cite:t:`harris2020array`; :cite:t:`chan1983algorithms`;
-    :cite:t:`mardia2000directional`; :cite:t:`fisher1953dispersion`;
-    :cite:t:`smith1992bayesian`.
+    :cite:t:`owen2013monte`; :cite:t:`mardia2000directional`;
+    :cite:t:`fisher1953dispersion`; :cite:t:`smith1992bayesian`.
 """
 
 import dataclasses
@@ -149,8 +149,11 @@ def weighted_covariance(
     With the weights wᵢ normalised to sum to one, the mean is x̄ = Σ wᵢ xᵢ and
     the covariance Σ wᵢ (xᵢ − x̄)(xᵢ − x̄)ᵀ / (1 − Σ wᵢ²), the reliability-weight
     estimator of ``numpy.cov`` with ``aweights`` (Harris et al. 2020). It is
-    unbiased for independent samples and reduces to the usual 1/(N − 1) form
-    for equal weights. A single sample with positive weight gives NaN.
+    unbiased for independent samples whose weights do not depend on their
+    values, and reduces to the usual 1/(N − 1) form for equal weights.
+    Importance weights depend on the values: the estimate is then consistent,
+    with a bias of order 1/N (Owen 2013, Sections 2.7 and 9.2). A single
+    sample with positive weight gives NaN.
 
     The samples are first shifted by the sample of largest weight, which
     avoids cancellation (Chan, Golub and LeVeque 1983): a parameter that
@@ -167,7 +170,8 @@ def weighted_covariance(
         The mean, shaped (..., D), and the covariance, shaped (..., D, D).
 
     References:
-        :cite:t:`harris2020array`; :cite:t:`chan1983algorithms`.
+        :cite:t:`harris2020array`; :cite:t:`chan1983algorithms`;
+        :cite:t:`owen2013monte`.
     """
     weights = jax.nn.softmax(log_weights, axis=-1)
     anchor = jnp.take_along_axis(
@@ -193,7 +197,14 @@ def circular_standard_deviation(
     circular standard deviation √(−2 ln R̄), converted back to the units of x by
     the factor P/(2π), equals σ for a normal of width σ wrapped onto the circle
     (Mardia and Jupp 2000). It is zero when all values coincide and grows
-    without bound as R̄ falls to zero.
+    without bound as R̄ falls to zero. The estimate is the plug-in one: on a
+    narrow circle its square is 1 − Σwᵢ² times the unbiased variance of
+    :func:`weighted_covariance`. In a sample R̄ stays near 1/√N_eff or above,
+    with N_eff the Kish size, because 2 N_eff R̄² follows a χ² distribution
+    with two degrees of freedom on a uniform circle (the Rayleigh test, Mardia
+    and Jupp 2000). A uniform circle therefore reads about √(ln N_eff + 0.58)
+    rad, 2.7 rad at N_eff = 1 000, and a width near or above that value is not
+    resolved.
 
     The angles are measured from the value of largest weight, which leaves R̄
     unchanged, and 1 − R̄² follows from half-angle sines, so narrow circles keep
@@ -322,11 +333,15 @@ def spherical_width(
     R̄ is the length of the weighted mean of the unit vectors of the points,
     for weights summing to one (Mardia and Jupp 2000). A von Mises-Fisher
     distribution of concentration κ has R̄ = coth κ − 1/κ (Fisher 1953), so
-    1 − R̄ = 1/κ to within e^(−2κ), and the width is 1/√κ, the angular
+    1 − R̄ = 1/κ − 2e^(−2κ)/(1 − e^(−2κ)), and the width is 1/√κ, the angular
     standard deviation along each tangent direction of a concentrated
-    distribution. In general 1 − R̄ is half the mean squared chord between
-    the points and their mean direction. The width is zero when all points
-    coincide and one when the unit vectors average to zero.
+    distribution; at κ = 1 it is 0.83 (see :ref:`validation-sphere-width`). In
+    general 1 − R̄ is half the mean squared chord between the points and their
+    mean direction. The width is zero when all points coincide and one when
+    the unit vectors average to zero. The estimate is the plug-in one: for a
+    concentrated set its square reads low by a fraction Σwᵢ² of itself, one
+    over the Kish size. A round cloud of tangent width σ reads σ(1 − σ²/6), 1%
+    low at 0.25 rad.
 
     The unit vectors are measured from the point of largest weight u₀, and
     1 − R̄² = Σ wᵢ‖uᵢ − u₀‖² − ‖Σ wᵢ(uᵢ − u₀)‖², so a narrow posterior keeps

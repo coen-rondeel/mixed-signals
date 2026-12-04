@@ -298,9 +298,9 @@ def null_subtract(
     Linear: v − mean(d). Squared: t = v·abs(v) − mean(d·abs(d)), and the result
     is sign(t)·√abs(t); the signed square keeps values that can be negative,
     such as 1 − BC of the kNN Hellinger rows, with BC the Bhattacharyya
-    coefficient. Log: exp(ln v − mean(ln d)),
-    where a non-positive value gives NaN and non-positive draws leave the
-    mean. Draws that are not finite leave the mean in every space.
+    coefficient. Log: exp(ln v − mean(ln d)), where a non-positive value gives
+    NaN and non-positive draws are left out of the mean. Draws that are not
+    finite are left out of the mean in every space.
 
     Args:
         metric: Name of the metric: a key of :data:`SUBTRACTION_SPACES`.
@@ -690,6 +690,10 @@ def r_eff(
     where ``log_det_ratio`` is positive and below one otherwise, a value
     below zero gives the reciprocal of that root, so that
     ln r_eff = sign(value) · ln r(v).
+
+    On zoo Gaussians with one axis scaled by 0.8, 1.25 and 1.5, each map
+    recovered the ratio within 1% (zoo check, see
+    :ref:`validation-width-recovery`).
 
     Args:
         metric: ``"width_ratio"``, ``"kl_shape"``, ``"w2_shape"`` or

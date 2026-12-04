@@ -181,7 +181,7 @@ The developers have agreed 418 decisions: 88 from rounds 1–8, the repository s
 | Axis blocks | `ParamSpace.axis_blocks` gives the positions of the Euclidean block (real and interval axes outside spheres), the circles and the sphere pairs, the port of catpylisa's geometry schema |
 | Transform API | One problem per object, with methods on points of any leading shape: `forward`, `inverse`, `log_abs_det_jacobian`, `jacobian`, `map_fisher`, `map_space`, `map_sample_set` and `description`; B problems get B transforms through `jax.vmap` |
 | Composition | `Compose` applies its transforms from left to right, and the space column joins their descriptions with " \| " |
-| Weighted widths | The unbiased reliability-weight covariance of `numpy.cov` with `aweights`, computed on samples shifted by the sample of largest weight; the package convention for widths |
+| Weighted widths | The reliability-weight covariance of `numpy.cov` with `aweights`, unbiased for weights that do not depend on the sample values and consistent with a bias of order 1/N for importance weights, computed on samples shifted by the sample of largest weight; the package convention for widths |
 | Densities under transforms | `map_sample_set` subtracts ln\|det ∂f/∂x\| from `log_prior` and `log_q` and keeps `log_like`, `log_weights` and `n_eff` |
 | τ estimator | emcee's walker-averaged autocorrelation function, truncated by Geyer's initial monotone sequence of lag pairs with the antithetic correction of Vehtari et al. (2021); it replaces Sokal's window, which gives τ ≈ 0 or below for anticorrelated chains |
 | τ floor and ESS | τ is floored at 1/log₁₀ S for S draws; diagnostic rows report the raw S/τ, above S for antithetic chains |
@@ -296,7 +296,7 @@ The developers have agreed 418 decisions: 88 from rounds 1–8, the repository s
 | Gaussian sliced W2 | A second estimator of `sliced_w2` rows, `gaussian`: on each shared direction the exact W2² of the projected moment-matched normals (Dowson and Landau 1982), averaged over the directions, in the chordal embedding that the empirical row slices; it bounds the sliced W2² of any two distributions with these moments from below (Gelbrich 1990), so the gap between the two rows measures non-Gaussianity |
 | Chordal metrics on wide axes | `energy`, `mmd`, `sinkhorn`, `sliced_w2` and `sliced_sinkhorn` rows warn when a circle has a circular standard deviation above 0.3 rad or a sphere a width above 0.2 rad; up to these widths σ_eff read shifts within about 5%, at 1 rad on a circle at 0.53 to 0.85 of the shift, and the chord of the shift explains only part of the loss, so no closed form corrects it |
 | Self-term de-biasing | The self-terms of sliced W2 on random halves stay in the Galactic-binary example; rows subtract the null mean, which removed the bias as well at no extra cost (Deferred) |
-| Validation build | `scripts/build_validation.py` reruns the zoo checks of every session in about one hour on one CPU, with fewer replicates than the original checks and a standard error on every number; it writes `docs/validation.md` with tables and figures and the raw numbers as JSON, all committed and stamped with the package, JAX and seed; matplotlib from the `plot` extra draws the figures, so the docs build needs no plotting library; a quick mode of about two minutes runs as a test |
+| Validation build | `scripts/build_validation.py` reruns the zoo checks of every session in about an hour and a half on one CPU, with fewer replicates than the original checks and a standard error on every number; it writes `docs/validation.md` with tables and figures and the raw numbers as JSON, all committed and stamped with the package, JAX and seed; matplotlib from the `plot` extra draws the figures, so the docs build needs no plotting library; a quick mode of about four minutes runs as a test |
 | Reweighting tail length | M = ⌊min(0.2S, 3√(S/R))⌋: Algorithm 1 of Vehtari et al. (2024) with their adjustment for MCMC draws (Appendix H), as loo's `n_pareto` applies it, with R = n_eff/Kish of the input set; on τ-thinned AR(1) chains it cut the scatter of k̂ by 8% at the same mean |
 | Shape prior | The weakly informative prior k ← (Lk + 5)/(L + 10) of Vehtari et al. (2024, Appendix G), applied after the scale is fitted, as `gpdfit` of the posterior R package does: a keyword `shape_prior` of `generalized_pareto_fit`, off by default there, so the σ_sig tail fit keeps the plain estimator, and on in reweighting; on the zoo it moved k̂ by at most 0.03 from S = 2 000 up and cut its scatter at S = 500 from 0.15–0.23 to 0.13–0.20, the factor M/(M + 10) |
 | Reweighted n_eff | R · Kish of the new weights, clipped to [1, positive weights], as loo's `psis_n_eff` (Vehtari et al. 2024, Eq. 8), so n/K still carries the chain correlation that the null sides read |
@@ -627,7 +627,7 @@ Every result row carries a value, its uncertainty, its null, σ_sig and an effec
 
 At linear order, a posterior whose covariance is the inverse Fisher matrix maps to a unit Gaussian on the D-dimensional tangent space of the noise-whitened data space, so the data-space energy distance follows the same curve and noise σ equals posterior σ.
 
-**r_eff, the Gaussian-equivalent width ratio (Decided).** Rows that measure only a difference in width carry r_eff instead of σ_eff: the ratio of widths along one axis between two unit Gaussians that gives the same null-subtracted value. r_eff is below 1 when the posterior is narrower than its reference; for joint shape terms the sign of the log-determinant ratio sets the direction. Shape terms are signed in ln r: ln r_eff = direction · sign(v) · |ln r(|v|)|, so a term below its null mean puts r_eff on the other side of one. Thresholds act on |ln r_eff|; see Thresholds.
+**r_eff, the Gaussian-equivalent width ratio (Decided).** Rows that measure only a difference in width carry r_eff instead of σ_eff: the ratio of widths along one axis between two unit Gaussians that gives the same null-subtracted value. r_eff is below 1 when the posterior is narrower than its reference; for joint shape terms the sign of the log-determinant ratio sets the direction. Each row reads r_eff for its own pair: a reverse KL row carries the pair [q, p], so it reads the width ratio in the other direction, the reciprocal of its forward row for a change of one width. Shape terms are signed in ln r: ln r_eff = direction · sign(v) · |ln r(|v|)|, so a term below its null mean puts r_eff on the other side of one. Thresholds act on |ln r_eff|; see Thresholds.
 
 | Metric | r_eff | Basis |
 | --- | --- | --- |
@@ -942,7 +942,7 @@ Every method and assumption above cites the sources below. Each module cites the
 | Excess dependence over the Gaussian value | Calibration against the surrogates: zoo check |
 | GMM-BIC structure | Dempster, Laird and Rubin (1977); McLachlan and Peel (2000); Schwarz (1978); Kass and Raftery (1995); Fraley and Raftery (2002); n = n_eff: Kass and Raftery (1995), Jones (2011), zoo check; k-means++ starts: Arthur and Vassilvitskii (2007); stopping rule: scikit-learn (Pedregosa et al. 2011); number of starts: zoo check |
 | Modes of 1D kernel estimates | Silverman (1981); Silverman (1986); discriminant directions: Hennig (2010); modes of mixtures misread: Carreira-Perpiñán (2000), zoo check; peak floor and valley merging: zoo check |
-| Prior railing | Bounded KDE: Jones (1993), Jones and Foster (1996); threshold: pe-configurator (Estelles, Ossokine and Williams 2023); recovery: zoo check |
+| Prior railing | Bounded KDE: Jones (1993), Jones and Foster (1996); threshold: pe-configurator (Estelles, Ossokine and Williams 2026); recovery: zoo check |
 | Diagnostic thresholds | Kass and Raftery (1995); Fraley and Raftery (2002); Vehtari et al. (2021); pe-configurator; zoo anchors |
 | Comparison thresholds | Abbott et al. (2021); Cohen (1988); zoo quadrature of the JS divergence |
 | Gaussian surrogates | Efron and Tibshirani (1993); truncation to intervals: Devroye (1986) |
@@ -993,7 +993,7 @@ Every method and assumption above cites the sources below. Each module cites the
 | Whitening; ZCA-cor | Kessy, Lewin and Strimmer (2018) |
 | Pooled within-group covariance | Mahalanobis (1936); Johnson and Wichern (2007) |
 | Condition numbers after unit-diagonal scaling | van der Sluis (1969) |
-| Weighted covariance; shifted-data computation | Harris et al. (2020); Chan, Golub and LeVeque (1983) |
+| Weighted covariance; shifted-data computation | Harris et al. (2020); Chan, Golub and LeVeque (1983); bias under importance weights: Owen (2013) |
 | Densities under a change of variables; log-determinants of compositions | Papamakarios et al. (2021) |
 | Circular spread; wrapped normals | Mardia and Jupp (2000) |
 | Banana distributions | Haario, Saksman and Tamminen (1999); parameter values: Sejdinovic et al. (2014); KL to the moment-matched Gaussian: Cover and Thomas (2006) |
@@ -1129,9 +1129,10 @@ Every method and assumption above cites the sources below. Each module cites the
 - Nadjahi, K., Durmus, A., Chizat, L., Kolouri, S., Shahrampour, S. and Şimşekli, U. (2020). Statistical and topological properties of sliced probability divergences. *Advances in Neural Information Processing Systems* 33, 20802–20812.
 - Nakagawa, S., Poulin, R., Mengersen, K., Reinhold, K., Engqvist, L., Lagisz, M. and Senior, A. M. (2015). Meta-analysis of variation: ecological and evolutionary applications and beyond. *Methods in Ecology and Evolution* 6(2), 143–152.
 - National Institute of Standards and Technology (2015). Secure Hash Standard (SHS). Federal Information Processing Standards Publication 180-4.
+- Owen, A. B. (2013). *Monte Carlo theory, methods and examples*. Book in progress, published online by the author. <https://artowen.su.domains/mc/>
 - Papamakarios, G., Nalisnick, E., Rezende, D. J., Mohamed, S. and Lakshminarayanan, B. (2021). Normalizing flows for probabilistic modeling and inference. *Journal of Machine Learning Research* 22(57), 1–64.
 - Payne, E., Talbot, C. and Thrane, E. (2019). Higher order gravitational-wave modes with likelihood reweighting. *Physical Review D* 100(12), 123017.
-- pe-configurator: Estelles, H., Ossokine, S. and Williams, D. (2023). pe-configurator: tools to identify waveform settings and prior bounds for gravitational wave parameter estimation. Python package, version 1.0.5, MIT license. <https://pypi.org/project/pe-configurator>
+- pe-configurator: Estelles, H., Ossokine, S. and Williams, D. (2026). pe-configurator: tools to identify waveform settings and prior bounds for gravitational wave parameter estimation. Python package, version 1.0.5, MIT license. <https://pypi.org/project/pe-configurator>
 - Pearson, K. (1907). *Mathematical Contributions to the Theory of Evolution. XVI. On Further Methods of Determining Correlation*. Drapers' Company Research Memoirs, Biometric Series IV. Dulau and Co.
 - Pedregosa, F. et al. (2011). Scikit-learn: Machine learning in Python. *Journal of Machine Learning Research* 12(85), 2825–2830.
 - Peschel, S., Boulesteix, A.-L., von Mutius, E. and Müller, C. L. (2026). permApprox: a general framework for accurate permutation p-value approximation. arXiv:2602.22975.

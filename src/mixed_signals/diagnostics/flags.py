@@ -42,7 +42,7 @@ Informational rows
 
 References:
     :cite:t:`kass1995bayes`; :cite:t:`fraley2002model`;
-    :cite:t:`vehtari2021rank`; :cite:t:`estelles2023peconfigurator`;
+    :cite:t:`vehtari2021rank`; :cite:t:`estelles2026peconfigurator`;
     :cite:t:`phipson2010permutation`; :cite:t:`cowan2011asymptotic`;
     :cite:t:`knijnenburg2009fewer`.
 """

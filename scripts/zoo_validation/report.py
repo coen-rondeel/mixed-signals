@@ -71,7 +71,8 @@ def critical_value(replicates: int | None) -> float:
 
     Args:
         replicates: Number of replicates behind the mean, or ``None`` for a
-            value with a known error.
+            value with a known error. Fewer than two replicates give three,
+            because one value has no scatter.
 
     Returns:
         The factor, at least three.
@@ -198,9 +199,10 @@ class Measurement:
         """Return a rate with its binomial error.
 
         The error is that of the stated ``level`` when it is given, which is the
-        error that a claim about a rejection rate uses, and otherwise that of
-        the rate shifted towards one half by one success and one failure, so
-        that a rate of zero still has an error.
+        error that a claim about a rejection rate uses, and otherwise
+        √(p(1 − p)/trials) at the rate p = (successes + 1)/(trials + 2), which
+        is shifted towards one half by one success and one failure, so that a
+        rate of zero still has an error.
         """
         rate = successes / trials
         reference = level if level is not None else (successes + 1) / (trials + 2)
