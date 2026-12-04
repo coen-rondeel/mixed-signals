@@ -16,36 +16,41 @@ Blocks
     radius 1/s for its angular width s
     (:func:`~mixed_signals.core.samples.spherical_width`), so that its
     distances, like those of a whitened circle, come in units of its width.
-    On the zoo's sky posteriors of widths 0.02 and 0.1 rad next to four
-    whitened axes, sky shifts of one and two widths gave √(S_ε − null mean)
-    of 1.00 and 1.98 to 1.99 for the Sinkhorn divergence, 91 to 356 null
-    widths above the null; in radians they gave 0.05 to 0.19, within 5 null
-    widths.
+    The radius is one number for both tangent directions: the width of a round
+    posterior with one mode, the root mean square of the two widths of an
+    elongated one, and a scale that follows the separation of the modes of a
+    posterior with several. On the zoo's sky posteriors of widths 0.02 and
+    0.1 rad next to four whitened axes, sky shifts of one and two widths gave
+    √(S_ε − null mean) of 1.00 and 1.98 to 1.99 for the Sinkhorn divergence,
+    91 to 356 null widths above the null; in radians they gave 0.05 to 0.19,
+    within 5 null widths.
 Sources
     ``reference``: the covariance of one posterior, as in mode A.
     ``pooled``: the mean of the covariances of the posteriors given, each
-    weighted equally, which is the pooled within-group covariance of the
+    weighted equally, so that the scale does not follow the sample counts. For
+    posteriors of equal size it is the pooled within-group covariance of the
     Mahalanobis distance between groups (Mahalanobis 1936; Johnson and
-    Wichern 2007, Section 6.3); circles take the root mean square of their
-    circular standard deviations and spheres that of their angular widths.
-    The covariance of all samples together would
-    add the spread between the means, which shrinks a Mahalanobis shift d
-    between two equal Gaussians to d/√(1 + d²/4), below 2 for every d. Engines
-    pool the two posteriors of each pair, so a row does not depend on the
-    other posteriors of a run.
+    Wichern 2007, Section 6.3), which weights each group by its degrees of
+    freedom; circles take the root mean square of their circular standard
+    deviations and spheres that of their angular widths. The covariance of all
+    samples together would add the spread between the means, which shrinks a
+    Mahalanobis shift d between two equal Gaussians with equal sample counts
+    to d/√(1 + d²/4), below 2 for every d. Engines pool the two posteriors of
+    each pair, so a row does not depend on the other posteriors of a run.
     ``fisher``: the inverse Γ⁻¹ of a Fisher matrix, the posterior covariance at
     high signal-to-noise ratio (Vallisneri 2008). The Euclidean block takes its
     marginal covariance, the Euclidean block of Γ⁻¹, each circle the square
     root of its diagonal entry, and each sphere the root of half the trace of
     its covariance in the tangent plane at the centre, which is the angular
-    width of a concentrated posterior, so a Fisher whitening matches the
-    covariance whitening of such a posterior.
+    width of a concentrated posterior that lies several widths from the poles,
+    so a Fisher whitening matches the covariance whitening of such a posterior.
 Rotation
     Whitening matrices are unique up to a rotation. The Euclidean block uses
     ZCA-cor whitening, W = P^(−1/2) V^(−1/2), with P the correlation matrix and
-    V the diagonal matrix of variances: of all whitenings, its axes correlate
-    most with their own parameters, and it does not depend on the units of the
-    parameters (Kessy, Lewin and Strimmer 2018). Each whitened axis therefore
+    V the diagonal matrix of variances: of all whitenings, it gives the largest
+    sum of the correlations between each whitened axis and its own parameter,
+    and it does not depend on the units of the parameters (Kessy, Lewin and
+    Strimmer 2018). Each whitened axis therefore
     keeps the name of its parameter. With ``decorrelate=False`` the block is
     only scaled, W = V^(−1/2), a z-score that keeps interval bounds as bounds.
 Conditioning
@@ -58,10 +63,11 @@ Conditioning
     :class:`~mixed_signals.errors.ValidityWarning`.
 Invalid inputs
     A singular covariance from samples, from a parameter without spread, too
-    few samples with positive weight or collinear parameters, gives a
-    whitening of NaN and a :class:`~mixed_signals.errors.ValidityWarning`, so
-    the other problems of a batch go on. A Fisher matrix that is not finite,
-    symmetric and positive definite raises ValueError. A centre whose polar
+    few samples with positive weight or, when the block is decorrelated,
+    collinear parameters, gives a whitening of NaN and a
+    :class:`~mixed_signals.errors.ValidityWarning`, so the other problems of a
+    batch go on. A Fisher matrix that is not finite, symmetric and positive
+    definite raises ValueError. A centre whose polar
     coordinate lies on a pole or outside the range of its form raises as well,
     because the tangent plane of the sphere has no east direction there in these
     coordinates. Inside ``jax.jit`` and ``jax.vmap`` the values are unknown, so

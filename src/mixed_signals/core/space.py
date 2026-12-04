@@ -271,7 +271,7 @@ class ParamSpace(BaseModel):
             MissingDependencyError: If eryn is not installed.
 
         References:
-            :cite:t:`karnesis2023eryn`.
+            :cite:t:`karnesis2023eryn`; :cite:t:`katz2026eryn`.
         """
         from mixed_signals.priors.eryn_container import from_eryn_priors
 

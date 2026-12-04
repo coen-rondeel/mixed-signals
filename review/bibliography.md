@@ -4,6 +4,8 @@ Session R0 looked up all 161 entries of `docs/references.bib` (commit `7884c10`)
 
 Changes since the look-up (housekeeping session, 2026-12-04): the file holds 162 entries. `owen2013monte` is new; session R1 opened the source and read its Sections 2.7 and 9.2. `estelles2023peconfigurator` became `estelles2026peconfigurator` with the year of its cited version, and the note of `hall2026ks` states that its year is that of access. The tables below keep the keys of the look-up.
 
+Session R3 (2026-12-04) added `katz2026eryn`, a software entry for the eryn branch `feat-jaxpriors`, which defines the sampling coordinates and the transforms of the priors (finding F-041). Author, title and version come from the metadata of the installed package (eryn 1.2.6), the branch and the commit `aae1549` from `uv.lock`; the developers, who develop eryn, confirmed the entry. It was not looked up in a public index. The file then holds 163 entries.
+
 ## Result
 
 | Verdict | Entries | Meaning |

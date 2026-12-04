@@ -510,8 +510,9 @@ def _check_fisher_whitenings(
 
     The engine builds its whitenings only after ``diagnose`` has run, and the
     run folder is written last, so a matrix that is not finite, symmetric and
-    positive definite would cost the whole run. The engine records the warnings
-    of the whitening in its rows, so they are not raised here.
+    positive definite, or a centre that puts a sphere on a pole or outside its
+    range, would cost the whole run. The engine records the warnings of the
+    whitening in its rows, so they are not raised here.
     """
     assert fisher is not None
     assert centre is not None

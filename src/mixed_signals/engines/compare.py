@@ -23,8 +23,10 @@ Zero weights
 Transform
     A ``transform`` maps the sets, the space, the Fisher matrices (Γ_y = JᵀΓJ,
     Jeffreys 1946) and the centres first, and the whitening follows it, so the
-    ``space`` column reads ``<transform> | whiten(<source>)``. The input hashes
-    of the provenance are those of the untransformed input.
+    ``space`` column reads ``<transform> | whiten(<source>)``. The Jacobian is
+    taken at the centre, so the mapped matrix holds at linear order in the width
+    of the posterior. The input hashes of the provenance are those of the
+    untransformed input.
 Whitening
     Each pair uses two whitenings built on concrete arrays (Kessy, Lewin and
     Strimmer 2018): a decorrelated one, in whose coordinates the joint rows run,

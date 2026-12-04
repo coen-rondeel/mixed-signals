@@ -1,6 +1,6 @@
 # Method ledger
 
-One row per method of the review, at the commit that brought the record into the repository (2026-12-04, after `7fd3612`). The file is generated: line numbers come from the parsed source, and the session of each row follows the session table of `REVIEW.md`. Regenerate it with `scripts/review/R00/cross_checks.py` and `build_ledger.py` of the workspace after the source changes.
+One row per method of the review, at the commit that holds the record of session R3 (2026-12-04; it follows the commit that checks the polar centre of a Fisher whitening). The file is generated: line numbers come from the parsed source, and the session of each row follows the session table of `REVIEW.md`. Regenerate it with `scripts/review/R00/cross_checks.py` and `build_ledger.py` of the workspace after the source changes.
 
 - **Type:** T textbook formula, W wrapped library call, A published method adapted by the package, D construction derived by the package. An empty cell is classified when its session reviews the method.
 - **Sources cited:** the citation keys of the docstring of the definition; "(module docstring)" means that only the module docstring cites.
@@ -22,14 +22,14 @@ One row per method of the review, at the commit that brought the record into the
 | `SampleSet` (from_npz:668, to_npz:698, from_table:720, from_hdf5:757, shape:800, effective_sample_size:804, normalized_log_weights:814, normalized_weights:818, select:822, take_samples:867, to_arrays:900) | class | `core/samples.py:555` |  | kish1965survey |  | R1 base statistics: reviewed (effective size, normalised weights, range of n_eff; the container is not a method) |
 | `AxisBlocks` | class | `core/space.py:56` |  | (module docstring) |  | R1 base statistics: reviewed |
 | `Parameter` (period:122) | class | `core/space.py:72` |  | (module docstring) |  | R1 base statistics: reviewed |
-| `ParamSpace` (names:185, axis_blocks:190, index:220, from_eryn_priors:241, from_yaml_text:281, from_yaml:293, to_yaml_text:304, to_yaml:318) | class | `core/space.py:129` |  | karnesis2023eryn |  | R1 base statistics: reviewed (axis blocks; the readers are not methods) |
+| `ParamSpace` (names:185, axis_blocks:190, index:220, from_eryn_priors:241, from_yaml_text:281, from_yaml:293, to_yaml_text:304, to_yaml:318) | class | `core/space.py:129` |  | karnesis2023eryn, katz2026eryn |  | R1 base statistics: reviewed (axis blocks; the readers are not methods) |
 | `AZIMUTH_PERIOD` | constant | `core/topology.py:48` |  | (module docstring) |  | R1 base statistics: reviewed |
 | `Topology` | class | `core/topology.py:55` |  | (module docstring) |  | R1 base statistics: not a method |
-| `Sphere` | class | `core/topology.py:100` |  | (module docstring) |  | R1 base statistics: not a method |
-| `check_bounds` | function | `core/topology.py:141` |  | (module docstring) |  | R1 base statistics: reviewed |
-| `check_sphere_azimuth` | function | `core/topology.py:178` |  | (module docstring) |  | R1 base statistics: reviewed |
-| `check_sphere_polar` | function | `core/topology.py:197` |  | (module docstring) |  | R1 base statistics: reviewed |
-| `wrap` | function | `core/topology.py:223` | T | (module docstring) |  | R1 base statistics: reviewed |
+| `Sphere` | class | `core/topology.py:101` |  | (module docstring) |  | R1 base statistics: not a method |
+| `check_bounds` | function | `core/topology.py:142` |  | (module docstring) |  | R1 base statistics: reviewed |
+| `check_sphere_azimuth` | function | `core/topology.py:179` |  | (module docstring) |  | R1 base statistics: reviewed |
+| `check_sphere_polar` | function | `core/topology.py:198` |  | (module docstring) |  | R1 base statistics: reviewed |
+| `wrap` | function | `core/topology.py:224` | T | (module docstring) |  | R1 base statistics: reviewed |
 | `gaussian_kl` | function | `metrics/moments.py:108` | T, A on circles | kullback1951information, rasmussen2006gaussian |  | R1 pilot: reviewed |
 | `SEED_LIMIT` | constant | `prng.py:46` |  | (module docstring) |  | R1 base statistics: reviewed |
 | `KEY_TEXT_PATTERN` | constant | `prng.py:49` |  | (module docstring) |  | R1 base statistics: reviewed |
@@ -51,9 +51,9 @@ One row per method of the review, at the commit that brought the record into the
 | `unwrap_about` | function | `core/samples.py:301` | T | mardia2000directional |  | R2 circle statistics: reviewed |
 | `spherical_width` | function | `core/samples.py:325` | D | mardia2000directional, fisher1953dispersion | `sphere-width` | R2 sphere statistics: reviewed |
 | `SPHERE_RELATIVE_TOLERANCE` | constant | `core/topology.py:51` |  | (module docstring) |  | R2 sphere statistics: reviewed |
-| `PolarForm` (bounds:85) | class | `core/topology.py:63` | T | mardia2000directional, karnesis2023eryn |  | R2 sphere statistics: reviewed |
-| `sphere_coordinates` | function | `core/topology.py:241` | T | (module docstring) |  | R2 sphere statistics: reviewed |
-| `unit_vectors` | function | `core/topology.py:265` | T | mardia2000directional |  | R2 sphere statistics: reviewed |
+| `PolarForm` (bounds:86) | class | `core/topology.py:63` | T | mardia2000directional, karnesis2023eryn, katz2026eryn |  | R2 sphere statistics: reviewed |
+| `sphere_coordinates` | function | `core/topology.py:242` | T | (module docstring) |  | R2 sphere statistics: reviewed |
+| `unit_vectors` | function | `core/topology.py:266` | T | mardia2000directional |  | R2 sphere statistics: reviewed |
 | `von_mises_fisher` | function | `zoo/cases.py:1016` | T | fisher1953dispersion, mardia2000directional |  | R2 sphere statistics: reviewed (sphere rows; the KL and Hellinger rows belong to R9) |
 | `SMALL_CONCENTRATION` | constant | `zoo/closed_forms.py:95` | D | (module docstring) |  | R2 sphere statistics: reviewed |
 | `wrapped_normal_resultant_length` | function | `zoo/closed_forms.py:989` | T | mardia2000directional |  | R2 wrapped Gaussian: reviewed |
@@ -66,19 +66,19 @@ One row per method of the review, at the commit that brought the record into the
 
 | Method | Kind | Location | Type | Sources cited | Checks | Status |
 |---|---|---|---|---|---|---|
-| `ErynPhysical` (forward:224, inverse:231, log_abs_det_jacobian:238, description:251, map_space:255) | class | `priors/eryn_container.py:184` |  | karnesis2023eryn, papamakarios2021normalizing, jeffreys1946invariant |  | open |
-| `COMPOSITION_SEPARATOR` | constant | `transforms/base.py:44` |  | (module docstring) |  | open |
-| `IDENTITY_DESCRIPTION` | constant | `transforms/base.py:47` |  | (module docstring) |  | open |
-| `Transform` (forward:69, inverse:75, log_abs_det_jacobian:81, description:88, jacobian:91, map_fisher:110, map_space:139, map_sample_set:156) | class | `transforms/base.py:57` | T, W | papamakarios2021normalizing, jeffreys1946invariant |  | open |
-| `Compose` (forward:219, inverse:227, log_abs_det_jacobian:235, description:246, jacobian:252, map_fisher:263, map_space:274) | class | `transforms/base.py:184` | T | papamakarios2021normalizing |  | open |
-| `FLOAT64_EPSILON` | constant | `transforms/whiten.py:99` |  | ieee2019ieee |  | open |
-| `CONDITION_NUMBER_LIMIT` | constant | `transforms/whiten.py:106` |  | vallisneri2008use |  | open |
-| `SYMMETRY_TOLERANCE` | constant | `transforms/whiten.py:116` |  | (module docstring) |  | open |
-| `WhiteningSource` | class | `transforms/whiten.py:124` |  | (module docstring) |  | open |
-| `Whitening` (from_samples:198, from_fisher:290, forward:380, inverse:390, log_abs_det_jacobian:400, description:407, map_space:412) | class | `transforms/whiten.py:160` | A, D | kessy2018optimal, mardia2000directional, mahalanobis1936generalised, johnson2007applied, vandersluis1969condition, vallisneri2008use |  | open |
-| `_sample_parts_kernel` | function | `transforms/whiten.py:564` |  | (module docstring) |  | open |
-| `_tangent_width` | function | `transforms/whiten.py:624` |  | (module docstring) |  | open |
-| `_fisher_parts_kernel` | function | `transforms/whiten.py:646` |  | (module docstring) |  | open |
+| `ErynPhysical` (forward:225, inverse:232, log_abs_det_jacobian:239, description:252, map_space:256) | class | `priors/eryn_container.py:185` | W | karnesis2023eryn, katz2026eryn, papamakarios2021normalizing, jeffreys1946invariant |  | R3 eryn map: reviewed |
+| `COMPOSITION_SEPARATOR` | constant | `transforms/base.py:47` |  | (module docstring) |  | R3 transform base: not a method |
+| `IDENTITY_DESCRIPTION` | constant | `transforms/base.py:50` |  | (module docstring) |  | R3 transform base: not a method |
+| `Transform` (forward:72, inverse:78, log_abs_det_jacobian:84, description:91, jacobian:94, map_fisher:113, map_space:142, map_sample_set:159) | class | `transforms/base.py:60` | T, W | papamakarios2021normalizing, jeffreys1946invariant |  | R3 transform base: reviewed |
+| `Compose` (forward:222, inverse:230, log_abs_det_jacobian:238, description:249, jacobian:255, map_fisher:266, map_space:277) | class | `transforms/base.py:187` | T | papamakarios2021normalizing |  | R3 transform base: reviewed |
+| `FLOAT64_EPSILON` | constant | `transforms/whiten.py:107` | T | ieee2019ieee |  | R3 whitening from a Fisher matrix: reviewed |
+| `CONDITION_NUMBER_LIMIT` | constant | `transforms/whiten.py:114` | A | vallisneri2008use |  | R3 whitening from a Fisher matrix: reviewed |
+| `SYMMETRY_TOLERANCE` | constant | `transforms/whiten.py:124` |  | (module docstring) |  | R3 whitening from a Fisher matrix: reviewed (the reason of its value waits for R4) |
+| `WhiteningSource` | class | `transforms/whiten.py:132` |  | (module docstring) |  | R3 whitening from samples: not a method |
+| `Whitening` (from_samples:206, from_fisher:298, forward:391, inverse:401, log_abs_det_jacobian:411, description:418, map_space:423) | class | `transforms/whiten.py:168` | A, D | kessy2018optimal, mardia2000directional, mahalanobis1936generalised, johnson2007applied, vandersluis1969condition, vallisneri2008use |  | R3 whitening from samples and from a Fisher matrix: reviewed |
+| `_sample_parts_kernel` | function | `transforms/whiten.py:575` | A | (module docstring) |  | R3 whitening from samples: reviewed |
+| `_tangent_width` | function | `transforms/whiten.py:635` | D | (module docstring) |  | R3 whitening from a Fisher matrix: reviewed |
+| `_fisher_parts_kernel` | function | `transforms/whiten.py:661` | A | (module docstring) |  | R3 whitening from a Fisher matrix: reviewed |
 
 ## R4 Zoo base
 
@@ -440,7 +440,7 @@ One row per method of the review, at the commit that brought the record into the
 | `reweight` | function | `engines/reweight.py:188` |  | vehtari2024pareto, payne2019higher, thrane2019introduction, dax2023neural | `reweighting-recovery*` | open |
 | `_new_log_weights` | function | `engines/reweight.py:535` |  | (module docstring) |  | open |
 | `_assess_weight_set` | function | `engines/reweight.py:581` |  | (module docstring) |  | open |
-| `ErynPrior` (logpdf:399, rvs:418) | class | `priors/eryn_container.py:335` |  | karnesis2023eryn, papamakarios2021normalizing |  | open |
+| `ErynPrior` (logpdf:401, rvs:420) | class | `priors/eryn_container.py:336` |  | karnesis2023eryn, katz2026eryn, papamakarios2021normalizing |  | open |
 | `EvidenceRatio` | class | `reweight/importance.py:69` |  | (module docstring) |  | open |
 | `relative_efficiency` | function | `reweight/importance.py:78` | T, A | vehtari2024pareto, vehtari2026loo, kish1965survey | `reweighted-n-eff*` | open |
 | `log_evidence_ratio` | function | `reweight/importance.py:109` | T | vehtari2024pareto, dax2023neural, payne2019higher | `evidence-error*` | open |
@@ -484,21 +484,21 @@ One row per method of the review, at the commit that brought the record into the
 | `data_space_text` | function | `engines/_common.py:249` |  | (module docstring) |  | open |
 | `provenance` | function | `engines/_common.py:261` |  | (module docstring) |  | open |
 | `_effective_sizes` | function | `engines/_common.py:313` |  | (module docstring) |  | open |
-| `RECIPES` | constant | `engines/compare.py:220` |  | (module docstring) |  | open |
-| `DEFAULT_METRICS` | constant | `engines/compare.py:230` |  | (module docstring) |  | open |
-| `compare` | function | `engines/compare.py:356` |  | good2005permutation, phipson2010permutation, cowan2011asymptotic, kessy2018optimal | `knn-weights*`, `weighted-joint-null*`, `engine-recovery*` | open |
-| `_build_whitenings` | function | `engines/compare.py:519` |  | (module docstring) |  | open |
-| `_padded_pair` | function | `engines/compare.py:578` |  | (module docstring) |  | open |
-| `_knn_statistic` | function | `engines/compare.py:842` |  | (module docstring) |  | open |
-| `_family_statistic` | function | `engines/compare.py:917` |  | (module docstring) |  | open |
-| `_compute_settings` | function | `engines/compare.py:1162` |  | (module docstring) |  | open |
-| `_shared_plan` | function | `engines/compare.py:1248` |  | (module docstring) |  | open |
-| `_prepare_set` | function | `engines/compare.py:1284` |  | (module docstring) |  | open |
-| `_cut_set` | function | `engines/compare.py:1300` |  | (module docstring) |  | open |
-| `_prepare_knn` | function | `engines/compare.py:1309` |  | (module docstring) |  | open |
-| `_evaluate` | function | `engines/compare.py:1407` |  | (module docstring) |  | open |
-| `_warn_lower_bound` | function | `engines/compare.py:1507` |  | (module docstring) |  | open |
-| `_evaluated_row` | function | `engines/compare.py:1526` |  | (module docstring) |  | open |
+| `RECIPES` | constant | `engines/compare.py:222` |  | (module docstring) |  | open |
+| `DEFAULT_METRICS` | constant | `engines/compare.py:232` |  | (module docstring) |  | open |
+| `compare` | function | `engines/compare.py:358` |  | good2005permutation, phipson2010permutation, cowan2011asymptotic, kessy2018optimal | `knn-weights*`, `weighted-joint-null*`, `engine-recovery*` | open |
+| `_build_whitenings` | function | `engines/compare.py:522` |  | (module docstring) |  | open |
+| `_padded_pair` | function | `engines/compare.py:581` |  | (module docstring) |  | open |
+| `_knn_statistic` | function | `engines/compare.py:845` |  | (module docstring) |  | open |
+| `_family_statistic` | function | `engines/compare.py:920` |  | (module docstring) |  | open |
+| `_compute_settings` | function | `engines/compare.py:1165` |  | (module docstring) |  | open |
+| `_shared_plan` | function | `engines/compare.py:1251` |  | (module docstring) |  | open |
+| `_prepare_set` | function | `engines/compare.py:1287` |  | (module docstring) |  | open |
+| `_cut_set` | function | `engines/compare.py:1303` |  | (module docstring) |  | open |
+| `_prepare_knn` | function | `engines/compare.py:1312` |  | (module docstring) |  | open |
+| `_evaluate` | function | `engines/compare.py:1410` |  | (module docstring) |  | open |
+| `_warn_lower_bound` | function | `engines/compare.py:1510` |  | (module docstring) |  | open |
+| `_evaluated_row` | function | `engines/compare.py:1529` |  | (module docstring) |  | open |
 
 ## R18 Engines II
 

@@ -2,8 +2,9 @@
 
 eryn samples each parameter in a sampling coordinate u, which the transform of
 its prior maps to the physical parameter x, such as u = ln x for ``LogUniform``
-or u = sin β for ``SineUniform`` (Karnesis et al. 2023). The chains, the prior
-bounds and the log-prior values of a run are all in the sampling coordinates.
+or u = sin β for ``SineUniform`` (Karnesis et al. 2023; Katz 2026). The chains,
+the prior bounds and the log-prior values of a run are all in the sampling
+coordinates.
 
 Spaces
     :func:`from_eryn_priors`, which
@@ -52,8 +53,8 @@ eryn is optional (the ``eryn`` extra), so this module imports it inside
 functions.
 
 References:
-    :cite:t:`karnesis2023eryn`; :cite:t:`papamakarios2021normalizing`;
-    :cite:t:`jeffreys1946invariant`.
+    :cite:t:`karnesis2023eryn`; :cite:t:`katz2026eryn`;
+    :cite:t:`papamakarios2021normalizing`; :cite:t:`jeffreys1946invariant`.
 """
 
 import importlib
@@ -165,7 +166,7 @@ def from_eryn_priors(
         MissingDependencyError: If eryn is not installed.
 
     References:
-        :cite:t:`karnesis2023eryn`.
+        :cite:t:`karnesis2023eryn`; :cite:t:`katz2026eryn`.
     """
     axes = _describe(priors)
     _check_axes(axes)
@@ -208,8 +209,8 @@ class ErynPhysical(Transform):
             backend for its priors.
 
     References:
-        :cite:t:`karnesis2023eryn`; :cite:t:`papamakarios2021normalizing`;
-        :cite:t:`jeffreys1946invariant`.
+        :cite:t:`karnesis2023eryn`; :cite:t:`katz2026eryn`;
+        :cite:t:`papamakarios2021normalizing`; :cite:t:`jeffreys1946invariant`.
     """
 
     priors: Any = eqx.field(static=True)
@@ -256,15 +257,15 @@ class ErynPhysical(Transform):
         """Return the space of the physical parameters.
 
         A transformed parameter takes eryn's ``name_phys`` as its name and
-        label and has no unit, because eryn's label and unit describe the
-        sampled coordinate. Its bounds are the inverse transforms of its
-        sampling bounds, in increasing order, and it is the real line when
-        both are infinite. On a sphere, the polar axis of a ``SineUniform``
-        prior turns from ``sin_latitude`` into ``latitude``, and that of a
-        ``CosineUniform`` prior from ``cos_colatitude`` into ``colatitude``.
-        Parameters without a transform keep name, label, unit, topology and
-        bounds. The method reads concrete values, so it runs outside
-        ``jax.jit``.
+        label, or keeps its sampling name when the prior has none, and has no
+        unit, because eryn's label and unit describe the sampled coordinate.
+        Its bounds are the inverse transforms of its sampling bounds, in
+        increasing order, and it is the real line when both are infinite. On a
+        sphere, the polar axis of a ``SineUniform`` prior turns from
+        ``sin_latitude`` into ``latitude``, and that of a ``CosineUniform``
+        prior from ``cos_colatitude`` into ``colatitude``. Parameters without
+        a transform keep name, label, unit, topology and bounds. The method
+        reads concrete values, so it runs outside ``jax.jit``.
 
         Args:
             space: Space of the sampling coordinates, with one parameter per
@@ -369,7 +370,8 @@ class ErynPrior(eqx.Module):
             ``logpdf_physical`` and ``rvs_physical``.
 
     References:
-        :cite:t:`karnesis2023eryn`; :cite:t:`papamakarios2021normalizing`.
+        :cite:t:`karnesis2023eryn`; :cite:t:`katz2026eryn`;
+        :cite:t:`papamakarios2021normalizing`.
     """
 
     priors: Any = eqx.field(static=True)

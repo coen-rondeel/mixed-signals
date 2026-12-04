@@ -10,14 +10,16 @@ This file holds the protocol of the correctness review of the mathematics and st
 | R1 Pilot and base statistics | Done (2026-12-03): the pilot, the base statistics and the validation harness. The full-mode run of `effect-recovery` with the review seed followed on 2026-12-04: 16 of 16 claims consistent, as on the page (`review/sessions/R01-effect-recovery.md`) |
 | R2 Directional statistics | Done (2026-12-04): circle statistics, the wrapped Gaussian of the zoo, sphere statistics with the von Mises-Fisher sampler; `sphere-width` rerun in full mode with the review seed. Findings F-028 to F-037 |
 | Housekeeping | Done (2026-12-04), one session after R2: the record moved into the repository; the ledger was regenerated on the tree of the commit that holds it; `effect-recovery` ran in full mode; the approved simple fixes of R0 and R1 (F-006, F-015, F-016, F-017, F-019, F-021, F-024, F-025) and of R2 (F-028, F-029, F-030, F-031, F-032, F-033, F-034, F-037) were applied, and the status row of `ROADMAP.md` was corrected (F-004, in part) |
-| R3 to R22 | Open |
+| R3 Transforms and whitening | Done (2026-12-04): the transform base, the whitening from samples, the whitening from a Fisher matrix and the eryn coordinate map, each with a blind recomputation. Findings F-038 to F-051. One error (F-044, a Fisher whitening with its centre on a pole) was fixed in the session, in its own commit, by the developers' decision; ten wording fixes were applied |
+| R4 to R22 | Open |
 
 ## Baseline
 
 - Sessions R0 to R2 read commit `7884c10`, as a frozen export, because other work changed the repository at the time. Findings F-001 to F-037 and the reports of those sessions give line numbers of that commit.
 - From session R3 on, each session reads the current commit of the main branch. It confirms a clean tree at its start and states the commit in its report. Its findings give line numbers of that commit, and each section of the findings register names its commit. Decided on 2026-12-04.
-- The commit that brought this record into the repository (the housekeeping session of 2026-12-04) follows `7fd3612` and holds the approved simple fixes of R0 to R2. The ledger gives the line numbers of that commit.
+- The commit that brought this record into the repository (the housekeeping session of 2026-12-04) follows `7fd3612` and holds the approved simple fixes of R0 to R2. Until session R3 the ledger gave the line numbers of that commit.
 - Between `7884c10` and `7fd3612` the work on the bias of the nearest-neighbour estimators changed `sigma/calibration.py`, `sigma/maps.py`, `engines/compare.py`, `engines/cost.py` and `metrics/divergence.py`. Session R10 (kNN) and session R17 (Engines I) review the current state. The housekeeping session compared the code of the 45 rows reviewed in R1 and R2 between `7884c10` and its own tree, with docstrings left out: none changed (`scripts/review/R00/compare_reviewed_code.py`). No ledger row changed its session; the rows `knn_curve`, `curve_lower_bound`, three constants of `sigma/calibration.py` and `_warn_lower_bound` are new, and `knn_kl_curve` with its replicate count is gone.
+- Session R3 read commit `49520b8`. Its findings F-038 to F-051 give line numbers of that commit. The fix of F-044 is commit `806df9f`; the commit of the R3 record follows it, holds the wording fixes of the session, and is the tree whose line numbers the ledger gives.
 - Evidence scripts (blind recomputations, their inputs, experiment scripts and the scripts that generate the ledger) live in the developers' workspace under `scripts/review/R<nn>/`, outside this repository. Each session report repeats the inputs and the numbers, so the record reads on its own.
 
 ## Agreed design
@@ -322,6 +324,19 @@ How to tell that the review does its job:
 - Rebuild of the validation page: the first claim of `sphere-width` takes a tolerance of 0.1% (F-035).
 - Fix session: `WrappedGaussian` reduces the mean of its circle coordinate onto the circle (F-028).
 - Blind briefs of later sessions: include the module docstring of `zoo/cases.py`, which defines the reference rows; the briefs of R2 lacked it.
+
+**Pointers from session R3** (details in `review/sessions/R03-transform-base.md`, `R03-whitening-samples.md`, `R03-whitening-fisher.md` and `R03-eryn-map.md`)
+- R4: `SYMMETRY_TOLERANCE` is 10⁻¹⁰ in `zoo/_checks.py` and in `transforms/whiten.py`, without a stated reason (F-046). Measure the asymmetry of Fisher matrices from numerical derivatives and propose a reason or another value for both.
+- R5: a sample exactly on a prior bound can lie one rounding step outside the physical bounds that `ErynPhysical.map_space` gives (F-042). Measure the bounded kernel estimate and the railing score for such a sample.
+- R7: on a circle that is not resolved the row `width_ratio` read 1.20 for 1 000 against 10 000 samples, without a warning; the JS and Hellinger rows from kernel estimates carry none either (F-031).
+- R9 and R11: a sphere takes one radius, so chordal rows read a move along the narrow axis of an elongated sky low (0.15 to 0.24 at an axis ratio of 10) and follow the mode separation of a sky with several modes (F-050). Measure each chordal row, the Sinkhorn divergence included, and bring options for the design item: whiten the tangent plane of a concentrated sphere, or warn on an elongated one.
+- R10: spheres add nothing to the log-determinant of a whitening; a density per unit area of the whitened sphere differs from the density per coordinate by 2 ln s.
+- R11: rerun the Sinkhorn numbers of the module docstring of `transforms/whiten.py`, with their part in radians (F-051). In R3 a shift of one width read 0.91 to 0.99 at 2 000 samples.
+- R17 and R19: a Fisher matrix that an engine maps through a transform holds at linear order (F-039). With a Fisher whitening, the joint rows of `compare` raise for a centre on a pole; the per-parameter rows run in the flat space, where no centre is checked.
+- R19: `FisherChart.from_fisher` has its own treatment of the centre of a sphere; R3 did not read it.
+- R20: `map_sample_set` keeps the log weights and moves `log_prior` and `log_q`; R3 tested bijections only.
+- Bibliography: the software entry `katz2026eryn` names the eryn branch `feat-jaxpriors` at commit `aae1549` (F-041). Replace it by the released version when eryn releases the branch.
+- A `compare` run with the Sinkhorn divergence on two sets of 4 000 samples took 11 minutes; propose such runs first.
 
 **Pointers from the rerun of `effect-recovery`** (details in `review/sessions/R01-effect-recovery.md`)
 - R8: W1 reads low in two independent builds and at both sample sizes, by about 1.7 to 3.5 in units of 1/(N × shift); the page names it at the shift 0.2 only. Read the W1 map and its subtraction in squares against these numbers.

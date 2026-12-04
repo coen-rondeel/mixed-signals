@@ -4,6 +4,9 @@ A transform is a bijection y = f(x) between the parameter vectors of one
 problem. Its methods take points shaped (..., D), with any leading axes, and
 run under ``jax.jit``, ``jax.vmap`` and ``jax.grad``. A batch of B problems
 with one transform each uses ``jax.vmap`` over the transform and the points.
+A transform is a pytree: pass it as an argument of a compiled function, or use
+``equinox.filter_jit``, because ``jax.jit`` of a bound method needs hashable
+fields.
 
 Jacobians
     :meth:`Transform.log_abs_det_jacobian` gives ln|det ∂f/∂x| at x, which

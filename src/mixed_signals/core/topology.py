@@ -69,11 +69,12 @@ class PolarForm(StrEnum):
     coordinate, the height above the equatorial plane, which is uniform on
     [−1, 1] when the points are uniform on the sphere (Mardia and Jupp 2000).
     The ``SineUniform`` and ``CosineUniform`` priors of eryn sample these two
-    forms (Karnesis et al. 2023); both names exist, so that a space records
-    which physical angle its polar axis stands for.
+    forms (Karnesis et al. 2023; Katz 2026); both names exist, so that a space
+    records which physical angle its polar axis stands for.
 
     References:
-        :cite:t:`mardia2000directional`; :cite:t:`karnesis2023eryn`.
+        :cite:t:`mardia2000directional`; :cite:t:`karnesis2023eryn`;
+        :cite:t:`katz2026eryn`.
     """
 
     LATITUDE = "latitude"
