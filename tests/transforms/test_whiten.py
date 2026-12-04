@@ -1,5 +1,6 @@
 """Tests for ``Whitening``: blocks, sources, rotation, conditioning, Fisher."""
 
+import functools
 import math
 from collections.abc import Callable
 from typing import Any
@@ -484,6 +485,140 @@ def test_invalid_fisher_inside_jit_gives_nan() -> None:
     )
     assert bool(jnp.all(jnp.isnan(compiled(jnp.ones((2, 2))))))
     assert bool(jnp.all(jnp.isfinite(compiled(jnp.eye(2)))))
+
+
+# * Per polar form: both poles, then one value outside each end of the range.
+OFF_RANGE_POLAR_CENTRES: dict[PolarForm, tuple[float, ...]] = {
+    PolarForm.LATITUDE: (-math.pi / 2, math.pi / 2, -2.0, 2.0),
+    PolarForm.COLATITUDE: (0.0, math.pi, -0.3, 3.5),
+    PolarForm.SIN_LATITUDE: (-1.0, 1.0, -1.2, 1.2),
+    PolarForm.COS_COLATITUDE: (-1.0, 1.0, -1.2, 1.2),
+}
+OFF_RANGE_CASES = [
+    (polar_form, polar_value)
+    for polar_form, polar_values in OFF_RANGE_POLAR_CENTRES.items()
+    for polar_value in polar_values
+]
+# * eryn keeps heights 1e-12 inside [-1, 1], which is √(2e-12) ≈ 1.4e-6 rad of a pole.
+HEIGHT_MARGIN = 1e-12
+ANGLE_MARGIN = 1.5e-6
+MARGIN_CASES = [
+    (PolarForm.LATITUDE, -math.pi / 2 + ANGLE_MARGIN),
+    (PolarForm.LATITUDE, math.pi / 2 - ANGLE_MARGIN),
+    (PolarForm.COLATITUDE, ANGLE_MARGIN),
+    (PolarForm.COLATITUDE, math.pi - ANGLE_MARGIN),
+    (PolarForm.SIN_LATITUDE, -1 + HEIGHT_MARGIN),
+    (PolarForm.SIN_LATITUDE, 1 - HEIGHT_MARGIN),
+    (PolarForm.COS_COLATITUDE, -1 + HEIGHT_MARGIN),
+    (PolarForm.COS_COLATITUDE, 1 - HEIGHT_MARGIN),
+]
+VALID_LATITUDE = 0.6
+VALID_POLAR_CENTRES = {
+    PolarForm.LATITUDE: VALID_LATITUDE,
+    PolarForm.COLATITUDE: math.pi / 2 - VALID_LATITUDE,
+    PolarForm.SIN_LATITUDE: math.sin(VALID_LATITUDE),
+    PolarForm.COS_COLATITUDE: math.sin(VALID_LATITUDE),
+}
+SKY_INDEPENDENT_VARIANCE = 0.01
+SKY_SHARED_COVARIANCE = 0.002
+
+
+def sky_space(polar_forms: tuple[PolarForm, ...]) -> ParamSpace:
+    """Return one sphere (azimuth_i, polar_i) per polar form, then a real parameter."""
+    parameters: list[dict[str, Any]] = []
+    spheres: list[dict[str, Any]] = []
+    for index, polar_form in enumerate(polar_forms):
+        azimuth, polar = f"azimuth_{index}", f"polar_{index}"
+        parameters.append(
+            {"name": azimuth, "topology": "circle", "bounds": [0.0, 2 * math.pi]}
+        )
+        parameters.append(
+            {"name": polar, "topology": "interval", "bounds": polar_form.bounds}
+        )
+        spheres.append({"azimuth": azimuth, "polar": polar, "polar_form": polar_form})
+    parameters.append({"name": "x"})
+    return ParamSpace.model_validate({"parameters": parameters, "spheres": spheres})
+
+
+def sky_fisher(sphere_count: int) -> np.ndarray:
+    """Return a positive-definite Γ that is not diagonal, one real parameter last."""
+    size = 2 * sphere_count + 1
+    independent = SKY_INDEPENDENT_VARIANCE * np.eye(size)
+    shared = SKY_SHARED_COVARIANCE * np.ones((size, size))
+    return np.linalg.inv(independent + shared)
+
+
+def sky_centre(polar_values: tuple[float, ...]) -> np.ndarray:
+    """Return a centre with azimuth 1 and the given polar values, and x at 0."""
+    centre = np.zeros(2 * len(polar_values) + 1)
+    centre[:-1:2] = 1.0
+    centre[1:-1:2] = polar_values
+    return centre
+
+
+@pytest.mark.parametrize(("polar_form", "polar_value"), OFF_RANGE_CASES)
+def test_fisher_centre_on_a_pole_or_outside_the_range_raises(
+    polar_form: PolarForm, polar_value: float
+) -> None:
+    """A polar centre on a pole or beyond it has no tangent plane, so it raises."""
+    message = (
+        r"on a pole or outside its range: 'polar_0' = .*"
+        rf" for the form {polar_form.value},"
+    )
+    with pytest.raises(ValueError, match=message):
+        Whitening.from_fisher(
+            sky_fisher(1), sky_centre((polar_value,)), sky_space((polar_form,))
+        )
+
+
+def test_fisher_centre_check_names_the_sphere_that_fails() -> None:
+    """The polar centre of a later sphere is read at its own position and named."""
+    space = sky_space((PolarForm.LATITUDE, PolarForm.SIN_LATITUDE))
+    message = r"\('azimuth_1', 'polar_1'\).*'polar_1' = 1\.0 .* sin_latitude"
+    with pytest.raises(ValueError, match=message):
+        Whitening.from_fisher(sky_fisher(2), sky_centre((0.6, 1.0)), space)
+
+
+@pytest.mark.parametrize("decorrelate", [True, False])
+@pytest.mark.parametrize(("polar_form", "polar_value"), MARGIN_CASES)
+def test_fisher_centre_one_eryn_margin_inside_a_pole_builds(
+    polar_form: PolarForm, polar_value: float, decorrelate: bool
+) -> None:
+    """A centre as close to a pole as eryn's bounds allow gives a finite whitening."""
+    whitening = Whitening.from_fisher(
+        sky_fisher(1),
+        sky_centre((polar_value,)),
+        sky_space((polar_form,)),
+        decorrelate=decorrelate,
+    )
+    assert 0 < float(whitening.sphere_scales[0]) < math.inf
+    assert bool(jnp.all(jnp.isfinite(whitening.matrix)))
+    assert math.isfinite(float(whitening.log_abs_det))
+
+
+@pytest.mark.parametrize("polar_form", list(PolarForm))
+def test_fisher_polar_centre_inside_jit_is_nan_off_the_range(
+    polar_form: PolarForm,
+) -> None:
+    """A traced centre is not checked: off the range the scale is NaN."""
+    compiled = jax.jit(
+        functools.partial(
+            Whitening.from_fisher, sky_fisher(1), space=sky_space((polar_form,))
+        )
+    )
+    for polar_value in OFF_RANGE_POLAR_CENTRES[polar_form]:
+        whitening = compiled(jnp.asarray(sky_centre((polar_value,))))
+        assert math.isnan(float(whitening.sphere_scales[0]))
+        assert math.isnan(float(whitening.log_abs_det))
+    whitening = compiled(jnp.asarray(sky_centre((VALID_POLAR_CENTRES[polar_form],))))
+    # * A height z = sin β has the north variance of dβ = dz/cos β.
+    angular = polar_form in (PolarForm.LATITUDE, PolarForm.COLATITUDE)
+    variance = SKY_INDEPENDENT_VARIANCE + SKY_SHARED_COVARIANCE
+    east_variance = math.cos(VALID_LATITUDE) ** 2 * variance
+    north_variance = variance if angular else variance / math.cos(VALID_LATITUDE) ** 2
+    expected = math.sqrt(0.5 * (east_variance + north_variance))
+    assert float(whitening.sphere_scales[0]) == pytest.approx(expected, rel=1e-10)
+    assert math.isfinite(float(whitening.log_abs_det))
 
 
 def degenerate_samples(kind: str) -> tuple[np.ndarray, np.ndarray | None, ParamSpace]:

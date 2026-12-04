@@ -61,9 +61,11 @@ Invalid inputs
     few samples with positive weight or collinear parameters, gives a
     whitening of NaN and a :class:`~mixed_signals.errors.ValidityWarning`, so
     the other problems of a batch go on. A Fisher matrix that is not finite,
-    symmetric and positive definite raises ValueError. Inside ``jax.jit`` and
-    ``jax.vmap`` the values are unknown, so nothing warns or raises, and
-    invalid inputs give NaN.
+    symmetric and positive definite raises ValueError. A centre whose polar
+    coordinate lies on a pole or outside the range of its form raises as well,
+    because the tangent plane of the sphere has no east direction there in these
+    coordinates. Inside ``jax.jit`` and ``jax.vmap`` the values are unknown, so
+    nothing warns or raises, and invalid inputs give NaN.
 
 References:
     :cite:t:`kessy2018optimal`; :cite:t:`mahalanobis1936generalised`;
@@ -307,7 +309,9 @@ class Whitening(Transform):
                 (D, D).
             centre: Point at which Γ holds, such as the injected or most
                 probable parameters, shaped (D,); it centres the Euclidean
-                block.
+                block, and its polar coordinate of each sphere sets the tangent
+                plane, so that coordinate must lie strictly inside the range of
+                the polar form.
             space: Parameter space of Γ.
             decorrelate: Whether to decorrelate the Euclidean block (ZCA-cor)
                 or only scale it (z-score).
@@ -318,7 +322,8 @@ class Whitening(Transform):
         Raises:
             ValueError: If the shapes do not fit the space, or concrete inputs
                 are not finite, or a concrete Γ is not symmetric and positive
-                definite to working precision.
+                definite to working precision, or a concrete centre puts a
+                sphere on a pole or outside the range of its polar form.
             TypeError: If an input is not real-valued.
 
         Warns:
@@ -640,7 +645,11 @@ def _tangent_width(
         northward = 1 / horizontal
     east = horizontal**2 * covariance[azimuth, azimuth]
     north = northward**2 * covariance[polar, polar]
-    return jnp.sqrt(0.5 * (east + north))
+    lower, upper = polar_form.bounds
+    # ! At a pole the tangent plane has no east direction in these coordinates.
+    return jnp.where(
+        (value > lower) & (value < upper), jnp.sqrt(0.5 * (east + north)), jnp.nan
+    )
 
 
 def _fisher_parts_kernel(
@@ -801,6 +810,18 @@ def _check_fisher(fisher: Array, centre: Array, space: ParamSpace) -> None:
         raise ValueError("fisher must be finite")
     if not bool(jnp.all(jnp.isfinite(centre))):
         raise ValueError("centre must be finite")
+    centre_values = np.asarray(centre).tolist()
+    for sphere in space.spheres:
+        value = centre_values[space.index(sphere.polar)]
+        lower, upper = sphere.polar_form.bounds
+        if not lower < value < upper:
+            raise ValueError(
+                f"centre puts the sphere ({sphere.azimuth!r}, {sphere.polar!r}) on a"
+                f" pole or outside its range: {sphere.polar!r} = {value} must lie"
+                f" strictly inside ({lower}, {upper}) for the form"
+                f" {sphere.polar_form.value}, because the tangent plane has no east"
+                " direction at a pole"
+            )
     spectrum = _fisher_spectrum(fisher)
     diagonal = np.asarray(spectrum.diagonal).tolist()
     nonpositive = [

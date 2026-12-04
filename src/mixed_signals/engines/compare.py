@@ -426,7 +426,8 @@ def compare(
         ValueError: If the sets, names, space, mode, whitening, null, metrics,
             counts, factors, uncertainty method or thresholds do not fit, or a
             Fisher whitening gets matrices that are not symmetric and positive
-            definite.
+            definite, or a centre that puts a sphere on a pole or outside the
+            range of its polar form.
         TypeError: If a count is not an integer or an input is of another type
             than the arguments need.
         KeyError: If the thresholds lack a metric of the selected rows.
