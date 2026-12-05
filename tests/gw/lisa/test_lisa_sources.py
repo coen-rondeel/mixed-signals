@@ -199,6 +199,37 @@ def test_emri_rejects_the_inclination_cosine_alias(lisa_posteriors: Builder) -> 
         )
 
 
+@pytest.mark.parametrize(
+    ("kind", "canonical", "erebor"),
+    [
+        ("extreme_mass_ratio_inspiral", "chi_1", "chi1"),
+        ("stellar_origin_binary_black_hole", "phase_tref", "phase_at_reference_time"),
+    ],
+)
+def test_from_posteriors_reads_the_spellings_of_the_erebor_global_fit(
+    lisa_posteriors: Builder, kind: str, canonical: str, erebor: str
+) -> None:
+    """Erebor's chi1 of EMRIs and phase_at_reference_time of SOBBHs read as aliases."""
+    cls, source_frame = TYPES[kind]
+    data = lisa_posteriors(kind, {"alpha": 12, "beta": 12})
+    renamed = {
+        source_id: recfunctions.rename_fields(table, {canonical: erebor})
+        for source_id, table in data.items()
+    }
+    assert erebor in (renamed["alpha"].dtype.names or ())
+    options: dict[str, Any] = {
+        "name": "fit",
+        "epoch": 0.0,
+        "source_frame": source_frame,
+    }
+    expected = cls.from_posteriors(data, **options)
+    again = cls.from_posteriors(renamed, **options)
+    assert again.parameter_names == expected.parameter_names
+    np.testing.assert_array_equal(
+        np.asarray(again.values.samples), np.asarray(expected.values.samples)
+    )
+
+
 def test_polarisation_aliases_do_not_exist_for_emri(lisa_posteriors: Builder) -> None:
     """EMRIs hold no polarisation, so psi is an unknown field there."""
     fields = {

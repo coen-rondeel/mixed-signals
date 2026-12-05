@@ -388,6 +388,15 @@ def test_the_aliases_of_the_catpylisa_tables_are_present() -> None:
     assert SOBBH_ALIASES["polar_angle_spin2"] == "polar_angle_spin2_icrs"
 
 
+def test_the_aliases_of_the_global_fit_submissions_are_present() -> None:
+    """Erebor writes chi1 for EMRIs and phase_at_reference_time for SOBBHs."""
+    assert EMRI_ALIASES["chi1"] == "chi_1"
+    assert SOBBH_ALIASES["phase_at_reference_time"] == "phase_tref"
+    # * The same spelling stays the canonical name of the MBHB phase, not an alias.
+    assert "phase_at_reference_time" in {spec.name for spec in MBHB_SPECS}
+    assert "phase_at_reference_time" not in MBHB_ALIASES
+
+
 def test_a_parameter_spec_is_frozen() -> None:
     """Specs are immutable records."""
     spec = GALACTIC_BINARY_SPECS[0]

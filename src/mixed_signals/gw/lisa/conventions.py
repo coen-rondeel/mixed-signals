@@ -42,7 +42,11 @@ Reference frequency
 :class:`ParameterSpec` describes one parameter of a type: its name, LaTeX
 label, unit, topology, physical domain and default. The module holds the
 tables of the four types, in the canonical order of catpylisa and with ICRS
-names, and their aliases. :func:`rename_to_frame` gives the name of a
+names, and their aliases. The alias tables also hold the spellings that level-2
+submissions of the global fits write where they differ from the conventions file:
+``polarization``, ``chi1`` of extreme mass-ratio inspirals and
+``phase_at_reference_time`` of stellar-origin binary black holes.
+:func:`rename_to_frame` gives the name of a
 frame-dependent parameter in the other frame, and
 :func:`require_equal_conventions` is the check of a comparison.
 
@@ -472,6 +476,8 @@ EMRI_ALIASES: Final[Mapping[str, str]] = MappingProxyType(
         "spin1": "chi_1",
         "spin_1": "chi_1",
         "primary_spin": "chi_1",
+        # * Level-2 submissions of the Erebor global fit write this spelling.
+        "chi1": "chi_1",
         "theta_s": "polar_angle_spin1_icrs",
         "polar_spin1": "polar_angle_spin1_icrs",
         "polar_angle_spin1": "polar_angle_spin1_icrs",
@@ -521,6 +527,8 @@ SOBBH_ALIASES: Final[Mapping[str, str]] = MappingProxyType(
         "fref": "f_ref",
         "frequency_ref": "f_ref",
         "frequency_at_reference_time": "f_ref",
+        # * Level-2 submissions of the Erebor global fit write this spelling.
+        "phase_at_reference_time": "phase_tref",
         "phase_ref": "phase_tref",
         "phi_ref": "phase_tref",
         "phi_tref": "phase_tref",
